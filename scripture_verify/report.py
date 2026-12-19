@@ -86,6 +86,19 @@ def render_sarif(report: AuditReport) -> str:
     return json.dumps(sarif, indent=2, ensure_ascii=False) + "\n"
 
 
+def _limit_text(item) -> str:
+    text = f"{item.max_verses} verses, {item.max_percent:g}%"
+    if item.max_book_percent is not None:
+        text += f", <{item.max_book_percent:g}% of any book"
+    return text
+
+
+def _over_limit(item) -> bool:
+    return bool(
+        item.over_verse_limit or item.over_percent_limit or item.over_book_limit or item.missing_copyright
+    )
+
+
 def render_markdown(report: AuditReport, *, verbose: bool = False) -> str:
     lines = [
         "# Scripture Verify Report",
@@ -114,7 +127,7 @@ def render_markdown(report: AuditReport, *, verbose: bool = False) -> str:
                     f"({item.scripture_percent:.2f}%)"
                 ),
                 f"- Prose words: {item.prose_words}",
-                f"- Configured limits: {item.max_verses} verses, {item.max_percent:g}%",
+                f"- Configured limits: {_limit_text(item)}",
                 f"- Copyright notice: {notice}",
                 "",
             ]
@@ -150,7 +163,7 @@ def render_text(report: AuditReport, *, verbose: bool = False, console: Console 
     console = console or Console()
     for item in report.compliance:
         notice = "present" if item.copyright_notice else "not detected"
-        if item.over_verse_limit or item.over_percent_limit or item.missing_copyright:
+        if _over_limit(item):
             state = "[bold red]over a configured limit[/bold red]"
         else:
             state = "[green]within the configured limits[/green]"
@@ -162,7 +175,7 @@ def render_text(report: AuditReport, *, verbose: bool = False, console: Console 
                 f"({item.scripture_percent:.2f}%)"
             ),
             f"Prose words: {item.prose_words}",
-            f"Limits: {item.max_verses} verses, {item.max_percent:g}%",
+            f"Limits: {_limit_text(item)}",
             f"Copyright notice: {notice}",
         ]
         if item.profile:

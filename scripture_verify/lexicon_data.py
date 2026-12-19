@@ -6,7 +6,9 @@ definition prose. Hebrew and Greek lemmas are the headwords those numbers
 name, following the Open Scriptures Strong's headwords
 (https://github.com/openscriptures/strongs) without copying that project's
 definition text. Range checks cover every Strong's number from H1-H8674
-and G1-G5624 whether or not the number appears here.
+and G1-G5624 whether or not the number appears here. Greek numbers on the
+105-entry denylist in ``strongs.py`` are rejected even when they fall
+inside G1-G5624.
 """
 
 from __future__ import annotations

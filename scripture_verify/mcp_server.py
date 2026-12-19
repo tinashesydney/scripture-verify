@@ -60,7 +60,7 @@ TOOLS: list[dict[str, Any]] = [
         "description": (
             "Evaluate scripture quotation counts, word percentage, copyright notice, and AI-use "
             "restrictions against a dated publisher profile (lockman-nasb, crossway-esv-2025, "
-            "biblica-niv, tyndale-nlt)."
+            "biblica-niv, tyndale-nlt, thomas-nelson-nkjv), including the single-book 50% cap."
         ),
         "inputSchema": {
             "type": "object",
@@ -122,8 +122,8 @@ def handle_tool_call(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         lex_findings = check_strongs(text, "<mcp>", load_lexicon())
         all_findings = [*comp.findings, *sef_findings, *lex_findings]
         ref_errors = any(f.severity == ERROR and f.code in {"SV101", "SV102", "SV401"} for f in all_findings)
-        lex_errors = any(f.severity == ERROR and f.code in {"SV301", "SV302"} for f in all_findings)
-        perm_errors = any(f.severity == ERROR and f.code in {"SV501", "SV502", "SV503"} for f in all_findings)
+        lex_errors = any(f.severity == ERROR and f.code in {"SV301", "SV302", "SV304"} for f in all_findings)
+        perm_errors = any(f.severity == ERROR and f.code in {"SV501", "SV502", "SV503", "SV505"} for f in all_findings)
         perm_warns = any(f.severity == WARNING and f.code == "SV504" for f in all_findings)
         unavail = any(f.code == "SV403" for f in all_findings)
         return {
@@ -145,7 +145,12 @@ def handle_tool_call(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         comp = check_compliance(text, "<mcp>", profile=prof)
         return {
             "profile": prof.to_dict(),
-            "compliant": not (comp.over_verse_limit or comp.over_percent_limit or comp.missing_copyright),
+            "compliant": not (
+                comp.over_verse_limit
+                or comp.over_percent_limit
+                or comp.over_book_limit
+                or comp.missing_copyright
+            ),
             "report": comp.to_dict(),
             "findings": [f.to_dict() for f in comp.findings],
         }

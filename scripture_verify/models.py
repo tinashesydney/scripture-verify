@@ -68,6 +68,9 @@ class ComplianceReport:
     citations: list[dict] = field(default_factory=list)
     findings: list[Finding] = field(default_factory=list)
     profile: dict | None = None
+    max_book_percent: float | None = None
+    over_book_limit: bool = False
+    book_shares: list[dict] = field(default_factory=list)
 
     def to_dict(self) -> dict:
         payload = {
@@ -85,6 +88,9 @@ class ComplianceReport:
             "over_verse_limit": self.over_verse_limit,
             "over_percent_limit": self.over_percent_limit,
             "missing_copyright": self.missing_copyright,
+            "max_book_percent": self.max_book_percent,
+            "over_book_limit": self.over_book_limit,
+            "book_shares": self.book_shares,
             "citations": self.citations,
         }
         if self.profile is not None:

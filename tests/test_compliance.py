@@ -1,6 +1,10 @@
-"""Quotation share and copyright detection."""
+"""Quotation share, copyright detection, and the single-book cap."""
 
+import pytest
+
+from scripture_verify.canon import BY_NAME
 from scripture_verify.compliance import check_compliance
+from scripture_verify.profiles import get_profile
 
 
 def test_exact_limits_pass_and_one_past_fails():
@@ -40,3 +44,146 @@ def test_repeated_verse_is_one_unique_verse():
     report = check_compliance("John 3:16 and again John 3:16.", "n.md")
     assert report.verse_occurrences == 2
     assert report.unique_verses == 1
+
+
+NOTICE = "Scripture quotations. Copyright © 2026. Used by permission."
+CAPPED_PROFILES = ("crossway-esv-2025", "biblica-niv", "tyndale-nlt", "thomas-nelson-nkjv")
+SHORT_BOOK_FAILURES = (
+    ("2 John 1-7", "2 John", 7, 13),
+    ("3 John 1-8", "3 John", 8, 15),
+    ("Obadiah 1-11", "Obadiah", 11, 21),
+    ("Philemon 1-13", "Philemon", 13, 25),
+    ("Jude 1-13", "Jude", 13, 25),
+)
+
+
+def test_short_book_canonical_verse_counts():
+    assert BY_NAME["2 John"].verse_total == 13
+    assert BY_NAME["3 John"].verse_total == 15
+    assert BY_NAME["Obadiah"].verse_total == 21
+    assert BY_NAME["Philemon"].verse_total == 25
+    assert BY_NAME["Jude"].verse_total == 25
+    assert BY_NAME["Haggai"].verse_total == 38
+
+
+def test_capped_profiles_use_strict_single_book_limit():
+    for profile_id in CAPPED_PROFILES:
+        profile = get_profile(profile_id)
+        assert profile.max_verses == 500
+        assert profile.max_book_percent == 50.0
+        assert profile.is_over_book_percent(6, 13) is False
+        assert profile.is_over_book_percent(7, 13) is True
+        assert profile.is_over_book_percent(19, 38) is True
+        assert profile.is_over_book_percent(18, 38) is False
+    nkjv = get_profile("thomas-nelson-nkjv")
+    assert nkjv.publisher == "Thomas Nelson"
+    assert nkjv.max_percent == 25.0
+    assert nkjv.percent_operator == "gte"
+    assert nkjv.verse_operator == "gt"
+    assert nkjv.require_copyright is True
+    assert get_profile("lockman-nasb").max_book_percent is None
+    assert get_profile("lockman-nasb").is_over_book_percent(13, 13) is False
+
+
+@pytest.mark.parametrize("profile_id", CAPPED_PROFILES)
+@pytest.mark.parametrize("citation,book,quoted,total", SHORT_BOOK_FAILURES)
+def test_short_book_over_half_fails_every_capped_profile(profile_id, citation, book, quoted, total):
+    report = check_compliance(f"{citation}. {NOTICE}", "cap.md", profile=profile_id)
+    assert report.verse_occurrences == quoted
+    assert report.max_book_percent == 50.0
+    assert report.over_book_limit is True
+    assert report.over_verse_limit is False
+    hits = [finding for finding in report.findings if finding.code == "SV505"]
+    assert len(hits) == 1
+    assert hits[0].severity == "error"
+    assert hits[0].ref == book
+    assert hits[0].details["quoted_verses"] == quoted
+    assert hits[0].details["book_verses"] == total
+    assert hits[0].details["book_percent"] > 50
+    assert "not under the single-book limit of 50%" in hits[0].message
+
+
+@pytest.mark.parametrize("profile_id", CAPPED_PROFILES)
+def test_two_john_six_of_thirteen_passes(profile_id):
+    report = check_compliance(f"2 John 1-6. {NOTICE}", "cap.md", profile=profile_id)
+    assert report.verse_occurrences == 6
+    assert report.unique_verses == 6
+    assert report.over_book_limit is False
+    assert report.over_verse_limit is False
+    assert report.over_percent_limit is False
+    assert report.missing_copyright is False
+    assert not any(finding.code == "SV505" for finding in report.findings)
+    assert report.book_shares == [
+        {
+            "book": "2 John",
+            "quoted_verses": 6,
+            "book_verses": 13,
+            "book_percent": round(6 / 13 * 100, 2),
+            "over_limit": False,
+        }
+    ]
+
+
+def test_lockman_does_not_apply_the_single_book_cap():
+    report = check_compliance(f"2 John 1-13. {NOTICE}", "cap.md", profile="lockman-nasb")
+    assert report.verse_occurrences == 13
+    assert report.max_book_percent is None
+    assert report.book_shares == []
+    assert report.over_book_limit is False
+    assert not any(finding.code == "SV505" for finding in report.findings)
+
+
+def test_exact_half_of_haggai_fails_and_one_verse_under_passes():
+    half = check_compliance(f"Haggai 1:1-15; Haggai 2:1-4. {NOTICE}", "half.md", profile="crossway-esv-2025")
+    assert half.verse_occurrences == 19
+    assert half.book_shares[0]["book"] == "Haggai"
+    assert half.book_shares[0]["quoted_verses"] == 19
+    assert half.book_shares[0]["book_verses"] == 38
+    assert half.book_shares[0]["book_percent"] == 50.0
+    assert half.over_book_limit is True
+
+    under = check_compliance(f"Haggai 1:1-15; Haggai 2:1-3. {NOTICE}", "half.md", profile="thomas-nelson-nkjv")
+    assert under.verse_occurrences == 18
+    assert under.book_shares[0]["quoted_verses"] == 18
+    assert under.over_book_limit is False
+
+
+def test_book_cap_uses_unique_verses_not_repeated_occurrences():
+    overlap = check_compliance(f"2 John 1-4. 2 John 4-7. {NOTICE}", "overlap.md", profile="tyndale-nlt")
+    assert overlap.verse_occurrences == 8
+    assert overlap.unique_verses == 7
+    assert overlap.book_shares[0]["quoted_verses"] == 7
+    assert overlap.over_book_limit is True
+
+    repeated = check_compliance(f"2 John 1. 2 John 1. 2 John 1. {NOTICE}", "repeat.md", profile="biblica-niv")
+    assert repeated.verse_occurrences == 3
+    assert repeated.unique_verses == 1
+    assert repeated.book_shares[0]["quoted_verses"] == 1
+    assert repeated.over_book_limit is False
+
+
+def test_book_cap_sets_permissions_dimension(tmp_path):
+    from scripture_verify.audit import AuditOptions, audit_path
+
+    over = tmp_path / "over.md"
+    over.write_text(f"2 John 1-7. {NOTICE}\n", encoding="utf-8")
+    over_report = audit_path(over, AuditOptions(sefaria=False, profile="crossway-esv-2025"))
+    assert over_report.dimensions["permissions_status"] == "fail"
+    assert any(finding.code == "SV505" for finding in over_report.findings)
+
+    under = tmp_path / "under.md"
+    under.write_text(f"2 John 1-6. {NOTICE}\n", encoding="utf-8")
+    under_report = audit_path(under, AuditOptions(sefaria=False, profile="thomas-nelson-nkjv"))
+    assert under_report.compliance[0].over_book_limit is False
+    assert under_report.dimensions["permissions_status"] == "pass"
+
+
+def test_long_book_partial_quotation_stays_under_the_cap():
+    report = check_compliance(f"John 1:1-7. {NOTICE}", "john.md", profile="thomas-nelson-nkjv")
+    assert report.verse_occurrences == 7
+    share = report.book_shares[0]
+    assert share["book"] == "John"
+    assert share["book_verses"] == BY_NAME["John"].verse_total
+    assert share["book_verses"] > 100
+    assert share["book_percent"] < 50
+    assert report.over_book_limit is False

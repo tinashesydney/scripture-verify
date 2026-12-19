@@ -1,4 +1,9 @@
-"""Validate Strong's numbers and glosses against the bundled core lexicon."""
+"""Validate Strong's numbers and glosses against the bundled core lexicon.
+
+Greek numbers inside G1–G5624 are not all usable concordance keys. The
+denylist below rejects the unassigned gap at G2717, the unassigned block
+G3203–G3302, and four excluded concordance keys.
+"""
 
 from __future__ import annotations
 
@@ -14,6 +19,14 @@ from scripture_verify.textutil import line_number, mask_unsearchable
 
 HEBREW_MAX = 8674
 GREEK_MAX = 5624
+
+# Unassigned Greek Strong's numbers: the singleton gap G2717 and the
+# 100-number gap G3203–G3302 inclusive (3302 - 3203 + 1 = 100).
+GREEK_UNASSIGNED_NUMBERS: frozenset[int] = frozenset({2717, *range(3203, 3303)})
+# Concordance keys that are excluded from use even though the integer falls
+# inside G1–G5624.
+GREEK_EXCLUDED_CONCORDANCE_KEYS: frozenset[int] = frozenset({1400, 1418, 4452, 5104})
+GREEK_STRONGS_DENYLIST: frozenset[int] = GREEK_UNASSIGNED_NUMBERS | GREEK_EXCLUDED_CONCORDANCE_KEYS
 
 _MALFORMED = re.compile(r"(?<![A-Za-z0-9])([HGhg])[ \t]*(\d{1,6})([A-Za-z])\b")
 _SIGNED = re.compile(r"(?<![A-Za-z0-9])([HGhg])[ \t]*-[ \t]*(\d+)")
@@ -244,14 +257,28 @@ def _overlaps(start: int, end: int, spans: list[tuple[int, int]]) -> bool:
     return any(start < right and left < end for left, right in spans)
 
 
+def _denylist_reason(number: int) -> str | None:
+    """Why a Greek Strong's number is rejected, or None when it may be used."""
+
+    if number in GREEK_EXCLUDED_CONCORDANCE_KEYS:
+        return "excluded concordance key"
+    if number in GREEK_UNASSIGNED_NUMBERS:
+        return "unassigned Greek Strong's number"
+    return None
+
+
 def check_strongs(text: str, path: str, lexicon: dict[str, Lexeme] | None = None) -> list[Finding]:
     """Check Strong's numbers in ``text``.
 
     Malformed numbers and numbers outside H1-H8674 or G1-G5624 are errors.
-    A gloss in parentheses that contradicts the bundled or extended lexicon is
-    also an error. In-range numbers are notes. H1-H6 and G1-G6 are ignored
-    unless they are padded, parenthesized, or cued with a word such as
-    "Strong's" or "Hebrew", so a Markdown heading level is not a hit.
+    Greek numbers on the 105-entry denylist (G2717, G3203–G3302, and the
+    excluded keys G1400, G1418, G4452, G5104) are SV304 errors even though
+    they sit inside G1–G5624. A gloss in parentheses that contradicts the
+    bundled or extended lexicon is also an error. In-range numbers that are
+    not denied are notes. H1-H6 and G1-G6 are ignored unless they are padded,
+    parenthesized, or cued with a word such as "Strong's" or "Hebrew", so a
+    Markdown heading level is not a hit. A lexicon extension cannot make a
+    denied number valid.
     """
 
     entries = lexicon if lexicon is not None else core_lexicon()
@@ -316,6 +343,25 @@ def check_strongs(text: str, path: str, lexicon: dict[str, Lexeme] | None = None
                 )
             )
             continue
+        if language == "G":
+            denied = _denylist_reason(number)
+            if denied is not None:
+                findings.append(
+                    Finding(
+                        verifier="strongs",
+                        severity=ERROR,
+                        code="SV304",
+                        message=(
+                            f"{canonical} is an invalid/unassigned Strong's number ({denied}). "
+                            f"It falls inside G1–G{GREEK_MAX} but is not a usable concordance key."
+                        ),
+                        path=path,
+                        line=line,
+                        ref=canonical,
+                        details={"raw": raw, "reason": denied},
+                    )
+                )
+                continue
         lexeme = entries.get(canonical)
         gloss = _explicit_gloss(masked, match.start(), match.end())
         if lexeme and gloss and not gloss_matches(gloss, lexeme):

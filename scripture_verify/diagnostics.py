@@ -71,6 +71,16 @@ DIAGNOSTICS: dict[str, DiagnosticRule] = {
         default_level="note",
         category="lexical_occurrence",
     ),
+    "SV304": DiagnosticRule(
+        code="SV304",
+        name="StrongsInvalidOrUnassigned",
+        short_description=(
+            "Invalid or unassigned Strong's number. The Greek denylist rejects "
+            "G2717, G3203–G3302, and excluded concordance keys G1400, G1418, G4452, and G5104."
+        ),
+        default_level="error",
+        category="lexical_occurrence",
+    ),
     "SV401": DiagnosticRule(
         code="SV401",
         name="RabbinicCitationNotFound",
@@ -118,6 +128,16 @@ DIAGNOSTICS: dict[str, DiagnosticRule] = {
         name="PublisherAiLicenseAdvisory",
         short_description="Selected publisher profile restricts AI/LLM usage and requires express licensing.",
         default_level="warning",
+        category="permissions_status",
+    ),
+    "SV505": DiagnosticRule(
+        code="SV505",
+        name="PublisherBookQuotaExceeded",
+        short_description=(
+            "Quotations from one Bible book are not under that profile's single-book cap "
+            "(less than 50% of the book's canonical verses)."
+        ),
+        default_level="error",
         category="permissions_status",
     ),
     "SV601": DiagnosticRule(
