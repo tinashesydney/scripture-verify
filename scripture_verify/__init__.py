@@ -1,4 +1,7 @@
-"""Verify scripture quotations, rabbinic citations, Strong's numbers, and OSF v1 studies."""
+"""Verify scripture quotations, rabbinic citations, Strong's numbers, and OSF v1 studies.
+
+Version 2.3.0.
+"""
 
 from scripture_verify.audit import AuditOptions, audit_path
 from scripture_verify.compliance import check_compliance

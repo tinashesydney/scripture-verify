@@ -15,8 +15,9 @@ from scripture_verify.diagnostics import (
     REFERENCE_ERROR_CODES,
 )
 from scripture_verify.models import WARNING, AuditReport, Finding, default_dimensions
-from scripture_verify.sefaria import SefariaClient, check_sefaria
+from scripture_verify.sefaria import SefariaClient, check_sefaria, load_sefaria_lock
 from scripture_verify.strongs import check_strongs, load_lexicon
+from scripture_verify.suppress import apply_suppressions
 
 TEXT_SUFFIXES = {".md", ".markdown", ".txt", ".text", ".json"}
 SKIP_DIRS = {
@@ -51,6 +52,8 @@ class AuditOptions:
     cache: ResultCache | None = None
     timeout: float = 12.0
     min_interval: float = 0.4
+    versification: str = "auto"
+    lock: Path | None = None
 
 
 def iter_inputs(path: Path) -> list[Path]:
@@ -158,12 +161,18 @@ def audit_paths(paths: list[Path], options: AuditOptions | None = None) -> Audit
 
     lexicon = load_lexicon(options.lexicon) if options.strongs else None
     client = None
+    lock_entries = None
+    if options.lock is not None:
+        if not options.lock.is_file():
+            raise ValueError(f"lockfile not found: {options.lock}")
+        lock_entries = load_sefaria_lock(options.lock)
     if options.sefaria:
         client = SefariaClient(
             cache=options.cache,
             offline=options.offline,
             timeout=options.timeout,
             min_interval=options.min_interval,
+            lock=lock_entries,
         )
     for item in files:
         label = str(item)
@@ -191,6 +200,7 @@ def audit_paths(paths: list[Path], options: AuditOptions | None = None) -> Audit
                 )
             )
             continue
+        file_findings: list[Finding] = []
         if options.scripture:
             compliance = check_compliance(
                 text,
@@ -199,13 +209,16 @@ def audit_paths(paths: list[Path], options: AuditOptions | None = None) -> Audit
                 max_percent=options.max_percent,
                 require_copyright=options.require_copyright,
                 profile=options.profile,
+                versification=options.versification,
             )
+            compliance.findings = apply_suppressions(compliance.findings, text)
             report.compliance.append(compliance)
-            report.findings.extend(compliance.findings)
+            file_findings.extend(compliance.findings)
         if options.sefaria and client is not None:
-            report.findings.extend(check_sefaria(text, label, client))
+            file_findings.extend(apply_suppressions(check_sefaria(text, label, client), text))
         if options.strongs and lexicon is not None:
-            report.findings.extend(check_strongs(text, label, lexicon))
+            file_findings.extend(apply_suppressions(check_strongs(text, label, lexicon), text))
+        report.findings.extend(file_findings)
     if options.cache is not None:
         options.cache.save()
     report.dimensions = _compute_dimensions(report, options)

@@ -3,7 +3,7 @@
   description: Verify Scripture citations, publisher quotation profiles, Strong's numbers, and rabbinic references.
   entry: scripture-verify audit --offline --strict
   language: python
-  types_or: [markdown, text]
+  types_or: [markdown, plain-text]
 
 - id: scripture-verify-osf
   name: scripture-verify osf validate

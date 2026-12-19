@@ -12,6 +12,8 @@ class DiagnosticRule:
     short_description: str
     default_level: str  # "error" | "warning" | "note"
     category: str
+    full_description: str = ""
+    help_text: str = ""
 
 
 DIAGNOSTICS: dict[str, DiagnosticRule] = {
@@ -109,6 +111,17 @@ DIAGNOSTICS: dict[str, DiagnosticRule] = {
         default_level="warning",
         category="source_availability",
     ),
+    "SV404": DiagnosticRule(
+        code="SV404",
+        name="SefariaLockMiss",
+        short_description="Rabbinic citation is missing from the offline Sefaria lockfile.",
+        default_level="warning",
+        category="source_availability",
+        help_text=(
+            "Add the citation with `scripture-verify sefaria lock PATHS -o sefaria.lock.json` "
+            "and pass that file to `audit --offline --lock`."
+        ),
+    ),
     "SV501": DiagnosticRule(
         code="SV501",
         name="PublisherVerseQuotaExceeded",
@@ -161,6 +174,40 @@ DIAGNOSTICS: dict[str, DiagnosticRule] = {
         short_description="Open Study Format (OSF v1) content_hash does not match canonical study content.",
         default_level="error",
         category="schema",
+        help_text="Recompute the RFC 8785 content hash with `scripture-verify osf hash --write PATH`.",
+    ),
+    "SV603": DiagnosticRule(
+        code="SV603",
+        name="OsfDanglingReference",
+        short_description="OSF topic_id or other id reference does not match an id in the document.",
+        default_level="error",
+        category="schema",
+    ),
+    "SV604": DiagnosticRule(
+        code="SV604",
+        name="OsfDuplicateId",
+        short_description="OSF document contains the same id more than once.",
+        default_level="error",
+        category="schema",
+    ),
+    "SV605": DiagnosticRule(
+        code="SV605",
+        name="OsfNonPortableJson",
+        short_description="OSF JSON contains a non-portable number or a lone UTF-16 surrogate.",
+        default_level="error",
+        category="schema",
+        help_text=(
+            "RFC 8785 rejects integers outside ±(2^53-1), non-finite numbers, and lone surrogates. "
+            "Replace the value with a portable JSON number or a well-formed Unicode string."
+        ),
+    ),
+    "SV606": DiagnosticRule(
+        code="SV606",
+        name="OsfLegacyContentHash",
+        short_description="OSF content_hash matches the pre-2.3.0 JSON hash rather than RFC 8785.",
+        default_level="warning",
+        category="schema",
+        help_text="Rewrite the hash with `scripture-verify osf hash --write PATH`.",
     ),
     "SV701": DiagnosticRule(
         code="SV701",
@@ -180,3 +227,5 @@ REFERENCE_ERROR_CODES = frozenset({"SV101", "SV102", "SV401"})
 LEXICAL_ERROR_CODES = frozenset({"SV301", "SV302", "SV304", "SV305"})
 PERMISSION_ERROR_CODES = frozenset({"SV501", "SV502", "SV503", "SV505"})
 PERMISSION_WARNING_CODES = frozenset({"SV504"})
+# SV504 is emitted, but `--strict` treats it as an advisory and does not fail the run on it alone.
+ADVISORY_WARNING_CODES = frozenset({"SV504"})

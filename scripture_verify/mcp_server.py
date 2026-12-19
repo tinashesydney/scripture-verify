@@ -32,12 +32,50 @@ from scripture_verify.strongs import check_strongs, load_lexicon
 from scripture_verify.textutil import configure_utf8_stdio, write_stdout
 from scripture_verify.version import __version__
 
+MAX_OSF_BYTES = 5 * 1024 * 1024
+_ALLOW_DIRS: list[Path] | None = None
+
 SERVER_INFO = {
     "name": "scripture-verify",
     "version": __version__,
 }
 
 PROTOCOL_VERSION = "2025-06-18"
+
+def set_allow_dirs(paths: list[Path]) -> None:
+    """Restrict ``validate_osf_study`` file reads to these directories."""
+
+    global _ALLOW_DIRS
+    _ALLOW_DIRS = list(paths) if paths else [Path.cwd()]
+
+
+def allow_dirs() -> list[Path]:
+    return list(_ALLOW_DIRS) if _ALLOW_DIRS is not None else [Path.cwd()]
+
+
+def resolve_osf_path(raw: str, roots: list[Path] | None = None) -> Path:
+    """Resolve an OSF path inside ``roots``, accepting only ``.json`` files up to 5 MB."""
+
+    path = Path(raw)
+    if path.suffix.lower() != ".json":
+        raise ValueError("OSF path must be a .json file.")
+    resolved = path.resolve()
+    permitted = roots if roots is not None else allow_dirs()
+    allowed = False
+    for root in permitted:
+        try:
+            resolved.relative_to(root.resolve())
+        except ValueError:
+            continue
+        allowed = True
+        break
+    if not allowed:
+        raise ValueError(f"OSF path is outside the allowed directories: {resolved}")
+    if not resolved.is_file():
+        raise ValueError(f"OSF path not found: {resolved}")
+    if resolved.stat().st_size > MAX_OSF_BYTES:
+        raise ValueError("OSF file exceeds the 5 MB limit.")
+    return resolved
 
 TOOLS: list[dict[str, Any]] = [
     {
@@ -61,6 +99,15 @@ TOOLS: list[dict[str, Any]] = [
             },
         },
         "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True},
+        "outputSchema": {
+            "type": "object",
+            "required": ["dimensions", "compliance", "findings"],
+            "properties": {
+                "dimensions": {"type": "object"},
+                "compliance": {"type": "object"},
+                "findings": {"type": "array"},
+            },
+        },
     },
     {
         "name": "check_publisher_compliance",
@@ -82,6 +129,16 @@ TOOLS: list[dict[str, Any]] = [
             },
         },
         "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True},
+        "outputSchema": {
+            "type": "object",
+            "required": ["profile", "compliant", "report", "findings"],
+            "properties": {
+                "profile": {"type": "object"},
+                "compliant": {"type": "boolean"},
+                "report": {"type": "object"},
+                "findings": {"type": "array"},
+            },
+        },
     },
     {
         "name": "validate_osf_study",
@@ -93,8 +150,21 @@ TOOLS: list[dict[str, Any]] = [
             "type": "object",
             "properties": {
                 "study": {"type": "object", "description": "Inline OSF v1 JSON study object."},
-                "path": {"type": "string", "description": "Local file path to an OSF v1 JSON file."},
+                "path": {
+                    "type": "string",
+                    "description": "Local .json path inside an allowed directory (default: the working directory), at most 5 MB.",
+                },
                 "verify_hash": {"type": "boolean", "default": False, "description": "Verify content_hash matches canonical JSON."},
+            },
+        },
+        "outputSchema": {
+            "type": "object",
+            "required": ["valid", "error_count", "findings"],
+            "properties": {
+                "valid": {"type": "boolean"},
+                "error_count": {"type": "integer"},
+                "findings": {"type": "array"},
+                "dimensions": {"type": "object"},
             },
         },
         "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True},
@@ -110,6 +180,18 @@ TOOLS: list[dict[str, Any]] = [
             "required": ["ref"],
             "properties": {
                 "ref": {"type": "string", "description": "Rabbinic citation, e.g. 'Chullin 91a' or 'Pirkei Avot 1:1'."},
+            },
+        },
+        "outputSchema": {
+            "type": "object",
+            "required": ["query", "status"],
+            "properties": {
+                "query": {"type": "string"},
+                "status": {"type": "string"},
+                "canonical": {"type": ["string", "null"]},
+                "url": {"type": ["string", "null"]},
+                "snippet": {"type": ["string", "null"]},
+                "message": {"type": "string"},
             },
         },
         "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True},
@@ -173,7 +255,8 @@ def handle_tool_call(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
                 "findings": [f.to_dict() for f in findings],
             }
         if "path" in arguments and arguments["path"]:
-            report = validate_osf_file(Path(str(arguments["path"])), verify_hash=verify_hash)
+            osf_path = resolve_osf_path(str(arguments["path"]))
+            report = validate_osf_file(osf_path, verify_hash=verify_hash)
             return {
                 "valid": report.error_count == 0,
                 "error_count": report.error_count,
@@ -223,6 +306,13 @@ def handle_jsonrpc_message(message: dict[str, Any]) -> dict[str, Any] | None:
     if method == "tools/call":
         tool_name = params.get("name", "")
         arguments = params.get("arguments") or {}
+        known = {tool["name"] for tool in TOOLS}
+        if tool_name not in known:
+            return {
+                "jsonrpc": "2.0",
+                "id": msg_id,
+                "error": {"code": -32602, "message": f"Unknown tool: {tool_name}"},
+            }
         try:
             data = handle_tool_call(tool_name, arguments)
             return {
@@ -230,6 +320,7 @@ def handle_jsonrpc_message(message: dict[str, Any]) -> dict[str, Any] | None:
                 "id": msg_id,
                 "result": {
                     "content": [{"type": "text", "text": json.dumps(data, indent=2, ensure_ascii=False)}],
+                    "structuredContent": data,
                     "isError": False,
                 },
             }

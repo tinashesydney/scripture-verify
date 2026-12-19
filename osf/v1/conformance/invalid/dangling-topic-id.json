@@ -1,0 +1,43 @@
+{
+  "osf_version": "1.0",
+  "id": "conformance-dangling",
+  "title": "Conformance minimal study",
+  "language": "en",
+  "sources": [
+    {
+      "id": "nasb",
+      "label": "NASB 2020",
+      "type": "scripture",
+      "license": "Permission"
+    }
+  ],
+  "evidence": {
+    "verifier": "scripture-verify",
+    "verifier_version": "2.3.0",
+    "dimensions": {
+      "reference_exists": "pass",
+      "quotation_match": "not_checked",
+      "lexical_occurrence": "pass",
+      "permissions_status": "pass",
+      "source_availability": "offline_snapshot"
+    }
+  },
+  "rights": {
+    "scripture_translation": "NASB 2020",
+    "publisher_profile": "lockman-nasb",
+    "copyright_notice": "Scripture quotations taken from the NASB. Copyright by The Lockman Foundation.",
+    "license": "MIT"
+  },
+  "passages": [
+    {
+      "id": "gen-1-1",
+      "reference": "Genesis 1:1",
+      "book": "Genesis",
+      "text": "In the beginning.",
+      "topic_id": "missing-topic"
+    }
+  ],
+  "word_studies": [],
+  "rabbinic_notes": [],
+  "content_hash": "sha256:e77704d5d1d0fb5a9b48857ea267a435e429a20358784b451c55ad033ce75df8"
+}

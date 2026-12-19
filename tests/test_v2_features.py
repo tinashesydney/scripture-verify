@@ -54,12 +54,12 @@ def test_publisher_percent_boundary_gt_vs_gte():
     esv = check_compliance(text, "boundary.md", profile="crossway-esv-2025")
     assert esv.over_percent_limit is True
     assert any(f.code == "SV502" for f in esv.findings)
-    assert not any(f.code == "SV504" for f in esv.findings)
+    assert any(f.code == "SV504" and f.severity == "warning" for f in esv.findings)
 
     niv = check_compliance(text, "boundary.md", profile="biblica-niv")
     assert niv.over_percent_limit is True
     assert any(f.code == "SV502" for f in niv.findings)
-    assert not any(f.code == "SV504" for f in niv.findings)
+    assert any(f.code == "SV504" and f.severity == "warning" for f in niv.findings)
 
     # Tyndale NLT uses strict > 25.0%, so exact 25.0% passes
     nlt = check_compliance(text, "boundary.md", profile="tyndale-nlt")
@@ -185,7 +185,7 @@ def test_strict_warnings_exit_code_2(tmp_path: Path, capsys):
     assert payload["summary"]["errors"] == 0
     assert payload["summary"]["warnings"] >= 1
     assert any(finding["code"] == "SV103" for finding in payload["findings"])
-    assert not any(finding["code"] == "SV504" for finding in payload["findings"])
+    assert any(finding["code"] == "SV504" and finding["severity"] == "warning" for finding in payload["findings"])
 
 
 # --- 5. OSF v1 Schema & Hash Validation ---
@@ -323,7 +323,7 @@ def test_mcp_server_protocol_and_all_four_tools():
     r2 = handle_tool_call("check_publisher_compliance", {"text": "John 3:16. Copyright © Crossway.", "profile": "crossway-esv-2025"})
     assert r2["compliant"] is True
     assert r2["profile"]["id"] == "crossway-esv-2025"
-    assert not any(finding["code"] == "SV504" for finding in r2["findings"])
+    assert any(finding["code"] == "SV504" and finding["severity"] == "warning" for finding in r2["findings"])
 
     notice = "Scripture quotations. Copyright © 2026. Used by permission."
     under_book = handle_tool_call(
