@@ -7,13 +7,14 @@ import json
 import sys
 from pathlib import Path
 
-from scripture_verify.audit import AuditOptions, audit_path
+from scripture_verify.audit import AuditOptions, audit_path, audit_paths
 from scripture_verify.cache import ResultCache
 from scripture_verify.models import AuditReport
 from scripture_verify.osf import validate_osf_file
 from scripture_verify.profiles import PROFILES, list_profiles
 from scripture_verify.report import emit_report
 from scripture_verify.sefaria import SefariaClient
+from scripture_verify.textutil import configure_utf8_stdio, write_stdout
 from scripture_verify.version import __version__
 
 # Stable exit codes:
@@ -91,8 +92,13 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     sub = parser.add_subparsers(dest="command", required=True)
-    audit = sub.add_parser("audit", parents=[shared, limits, network], help="run every enabled verifier on a file or directory")
-    audit.add_argument("path", type=Path, help="Markdown, text, or JSON file, or a directory of them")
+    audit = sub.add_parser("audit", parents=[shared, limits, network], help="run every enabled verifier on files or directories")
+    audit.add_argument(
+        "paths",
+        nargs="+",
+        type=Path,
+        help="Markdown, text, or JSON files, or directories of them",
+    )
     audit.add_argument("--no-scripture", action="store_true", help="skip quotation compliance")
     audit.add_argument("--no-sefaria", action="store_true", help="skip rabbinic citation checks")
     audit.add_argument("--no-strongs", action="store_true", help="skip Strong's number checks")
@@ -156,9 +162,10 @@ def _validate_limits(args: argparse.Namespace) -> int | None:
 
 
 def _cmd_audit(args: argparse.Namespace) -> int:
-    missing = _require_path(args.path)
-    if missing is not None:
-        return missing
+    for path in args.paths:
+        missing = _require_path(path)
+        if missing is not None:
+            return missing
     bad_limits = _validate_limits(args)
     if bad_limits is not None:
         return bad_limits
@@ -178,7 +185,7 @@ def _cmd_audit(args: argparse.Namespace) -> int:
         min_interval=args.min_interval,
     )
     try:
-        report = audit_path(args.path, options)
+        report = audit_paths(list(args.paths), options)
     except ValueError as exc:
         print(str(exc), file=sys.stderr)
         return EXIT_USAGE
@@ -223,7 +230,7 @@ def _cmd_sefaria(args: argparse.Namespace) -> int:
         client.cache.save()
     payload = result.to_dict()
     if args.format == "json":
-        sys.stdout.write(json.dumps(payload, indent=2, ensure_ascii=False) + "\n")
+        write_stdout(json.dumps(payload, indent=2, ensure_ascii=False) + "\n")
     elif args.format == "markdown":
         lines = [
             f"# {result.canonical or result.query}",
@@ -269,12 +276,17 @@ def _cmd_osf(args: argparse.Namespace) -> int:
 def _cmd_profiles(args: argparse.Namespace) -> int:
     profiles = list_profiles()
     if args.format == "json":
-        sys.stdout.write(json.dumps([p.to_dict() for p in profiles], indent=2, ensure_ascii=False) + "\n")
+        write_stdout(json.dumps([p.to_dict() for p in profiles], indent=2, ensure_ascii=False) + "\n")
         return EXIT_OK
     for p in profiles:
         op = "<" if p.percent_operator == "gte" else "<="
         ai = "AI license required" if p.ai_requires_license else "check AI policy"
-        book = f"<{p.max_book_percent:g}%/book" if p.max_book_percent is not None else "no book cap"
+        if p.max_book_percent is None:
+            book = "no book cap"
+        elif p.book_percent_operator == "gt":
+            book = f"<={p.max_book_percent:g}%/book"
+        else:
+            book = f"<{p.max_book_percent:g}%/book"
         print(
             f"{p.id:22s} | {p.publisher:28s} | <= {p.max_verses} verses | "
             f"{op} {p.max_percent:g}% | {book:12s} | {p.effective_date} | {ai}"
@@ -283,6 +295,7 @@ def _cmd_profiles(args: argparse.Namespace) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    configure_utf8_stdio()
     parser = build_parser()
     args = parser.parse_args(argv)
     if args.command == "audit":

@@ -241,7 +241,16 @@ def _explicit_gloss(text: str, start: int, end: int) -> str | None:
     return None
 
 
+def _canonical_strongs(language: str, digits: str) -> tuple[str, int]:
+    """Drop zero-padding so ``G02717`` and ``H0001`` use the same key as ``G2717`` and ``H1``."""
+
+    number = int(digits)
+    return f"{language.upper()}{number}", number
+
+
 def _low_number_kept(text: str, start: int, end: int, number: int, digits: str) -> bool:
+    if number < 1:
+        return True
     if number > 6:
         return True
     if len(digits) > len(str(number)):
@@ -292,6 +301,7 @@ def check_strongs(text: str, path: str, lexicon: dict[str, Lexeme] | None = None
             Finding(
                 verifier="strongs",
                 severity=ERROR,
+                code="SV305",
                 message=f"Malformed Strong's number {raw!r}.",
                 path=path,
                 line=line_number(text, match.start()),
@@ -308,6 +318,7 @@ def check_strongs(text: str, path: str, lexicon: dict[str, Lexeme] | None = None
             Finding(
                 verifier="strongs",
                 severity=ERROR,
+                code="SV305",
                 message=f"Malformed Strong's number {raw!r}.",
                 path=path,
                 line=line_number(text, match.start()),
@@ -321,10 +332,9 @@ def check_strongs(text: str, path: str, lexicon: dict[str, Lexeme] | None = None
             continue
         language = match.group(1).upper()
         digits = match.group(2)
-        number = int(digits)
+        canonical, number = _canonical_strongs(language, digits)
         if not _low_number_kept(masked, match.start(), match.end(), number, digits):
             continue
-        canonical = f"{language}{number}"
         raw = text[match.start() : match.end()]
         line = line_number(text, match.start())
         limit = HEBREW_MAX if language == "H" else GREEK_MAX

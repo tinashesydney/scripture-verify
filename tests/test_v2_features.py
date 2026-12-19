@@ -30,8 +30,11 @@ def test_all_four_profiles_registered():
         "thomas-nelson-nkjv",
     } <= ids
     assert get_profile("thomas-nelson-nkjv").max_book_percent == 50.0
-    for profile_id in ("crossway-esv-2025", "biblica-niv", "tyndale-nlt"):
-        assert get_profile(profile_id).max_book_percent == 50.0
+    assert get_profile("crossway-esv-2025").max_book_percent == 50.0
+    assert get_profile("crossway-esv-2025").book_percent_operator == "gt"
+    for profile_id in ("biblica-niv", "tyndale-nlt", "lockman-nasb"):
+        assert get_profile(profile_id).max_book_percent == 100.0
+        assert get_profile(profile_id).book_percent_operator == "gte"
     with pytest.raises(ValueError):
         get_profile("nonexistent-publisher")
 
@@ -51,12 +54,12 @@ def test_publisher_percent_boundary_gt_vs_gte():
     esv = check_compliance(text, "boundary.md", profile="crossway-esv-2025")
     assert esv.over_percent_limit is True
     assert any(f.code == "SV502" for f in esv.findings)
-    assert any(f.code == "SV504" for f in esv.findings)  # AI license advisory
+    assert not any(f.code == "SV504" for f in esv.findings)
 
     niv = check_compliance(text, "boundary.md", profile="biblica-niv")
     assert niv.over_percent_limit is True
     assert any(f.code == "SV502" for f in niv.findings)
-    assert any(f.code == "SV504" for f in niv.findings)
+    assert not any(f.code == "SV504" for f in niv.findings)
 
     # Tyndale NLT uses strict > 25.0%, so exact 25.0% passes
     nlt = check_compliance(text, "boundary.md", profile="tyndale-nlt")
@@ -160,10 +163,9 @@ def test_offline_snapshot_verifies_bundled_and_marks_unknown_unavailable(tmp_pat
 
 
 def test_strict_warnings_exit_code_2(tmp_path: Path, capsys):
-    # Biblica NIV emits SV504 warning even when verses/percent/copyright pass
-    doc = tmp_path / "niv_ok.md"
+    doc = tmp_path / "open.md"
     doc.write_text(
-        'John 3:16 "For God so loved the world." '
+        'John 3:16ff "For God so loved the world." '
         "This reflection discusses covenant grace, faithfulness, mercy, and redemption at considerable length across many original commentary words so the scripture share stays well under twenty percent. Copyright © Biblica.\n",
         encoding="utf-8",
     )
@@ -182,7 +184,8 @@ def test_strict_warnings_exit_code_2(tmp_path: Path, capsys):
     payload = json.loads(capsys.readouterr().out)
     assert payload["summary"]["errors"] == 0
     assert payload["summary"]["warnings"] >= 1
-    assert payload["dimensions"]["permissions_status"] == "warn"
+    assert any(finding["code"] == "SV103" for finding in payload["findings"])
+    assert not any(finding["code"] == "SV504" for finding in payload["findings"])
 
 
 # --- 5. OSF v1 Schema & Hash Validation ---
@@ -271,6 +274,33 @@ def test_osf_v1_valid_and_invalid_and_cli(tmp_path: Path, capsys):
 
 # --- 6. Read-Only MCP Server ---
 
+def test_malformed_strongs_agree_across_json_sarif_and_mcp(tmp_path: Path, capsys):
+    doc = tmp_path / "bad.md"
+    doc.write_text("G3056x\n", encoding="utf-8")
+    assert main(
+        ["audit", str(doc), "--offline", "--strict", "--no-sefaria", "--format", "json", "--no-cache"]
+    ) == EXIT_ERRORS
+    payload = json.loads(capsys.readouterr().out)
+    json_hits = [(finding["code"], finding["severity"]) for finding in payload["findings"] if finding["code"] == "SV305"]
+    assert json_hits == [("SV305", "error")]
+    assert payload["dimensions"]["lexical_occurrence"] == "fail"
+
+    assert main(
+        ["audit", str(doc), "--offline", "--strict", "--no-sefaria", "--format", "sarif", "--no-cache"]
+    ) == EXIT_ERRORS
+    sarif = json.loads(capsys.readouterr().out)
+    results = [result for result in sarif["runs"][0]["results"] if result["ruleId"] == "SV305"]
+    assert len(results) == 1
+    assert results[0]["level"] == "error"
+    assert sarif["runs"][0]["properties"]["dimensions"]["lexical_occurrence"] == "fail"
+    assert any(rule["id"] == "SV305" for rule in sarif["runs"][0]["tool"]["driver"]["rules"])
+
+    mcp = handle_tool_call("verify_references", {"text": "G3056x", "offline": True})
+    mcp_hits = [(finding["code"], finding["severity"]) for finding in mcp["findings"] if finding["code"] == "SV305"]
+    assert mcp_hits == json_hits
+    assert mcp["dimensions"]["lexical_occurrence"] == "fail"
+
+
 def test_mcp_server_protocol_and_all_four_tools():
     init_resp = handle_jsonrpc_message({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
     assert init_resp is not None
@@ -293,6 +323,7 @@ def test_mcp_server_protocol_and_all_four_tools():
     r2 = handle_tool_call("check_publisher_compliance", {"text": "John 3:16. Copyright © Crossway.", "profile": "crossway-esv-2025"})
     assert r2["compliant"] is True
     assert r2["profile"]["id"] == "crossway-esv-2025"
+    assert not any(finding["code"] == "SV504" for finding in r2["findings"])
 
     notice = "Scripture quotations. Copyright © 2026. Used by permission."
     under_book = handle_tool_call(

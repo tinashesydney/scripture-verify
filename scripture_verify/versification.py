@@ -1,13 +1,38 @@
 """Hebrew (Masoretic Text) vs English versification offset mapping.
 
-Permissive original reference table covering well-known Masoretic vs English
-chapter/verse boundary differences so valid Hebrew Bible (MT/Tanakh) citations
-do not false-fail against 1769 English chapter lengths.
+One resolver is shared by parsing, validation, and verse expansion. ``AUTO``
+keeps a citation on the English chapter table when it fits, and uses Hebrew/MT
+chapter lengths only when the citation is outside English bounds but inside
+the MT table (Joel 3/4, Malachi 3:19–24, Psalm superscriptions, Jonah 2,
+Isaiah 8:23).
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
+from enum import Enum
+
+
+class Versification(str, Enum):
+    """Requested or resolved chapter-and-verse numbering."""
+
+    ENGLISH = "english"
+    MT = "mt"
+    AUTO = "auto"
+
+    @classmethod
+    def parse(cls, value: "Versification | str | None") -> "Versification":
+        if isinstance(value, cls):
+            return value
+        if value is None:
+            return cls.AUTO
+        key = str(value).strip().lower()
+        try:
+            return cls(key)
+        except ValueError as exc:
+            raise ValueError(
+                f"Unknown versification {value!r}. Use english, mt, or auto."
+            ) from exc
 
 
 @dataclass(frozen=True)
@@ -68,8 +93,14 @@ _MT_EXTRA_CHAPTERS: dict[tuple[str, int], tuple[int, str, str]] = {
 }
 
 
-def mt_chapter_length(book: str, chapter: int, english_length: int | None) -> int | None:
-    """Return the maximum valid verse in Hebrew/MT versification, if larger than English."""
+def mt_verse_count(book: str, chapter: int, english_length: int | None) -> int | None:
+    """Return the Hebrew/MT verse count for one chapter.
+
+    The count is the MT length itself. Joel 3 is 5 verses in the MT even though
+    the English chapter has 21. Chapters that exist only in the MT (Joel 4)
+    return that length. Chapters with no MT difference keep the English length.
+    """
+
     if book == "Psalms" and english_length is not None:
         if chapter in _PSALM_SUPERSCRIPTION_PLUS_2:
             return english_length + 2
@@ -77,8 +108,49 @@ def mt_chapter_length(book: str, chapter: int, english_length: int | None) -> in
             return english_length + 1
     override = _MT_CHAPTER_OVERRIDES.get((book, chapter))
     if override is not None:
-        return max(override[0], english_length or 0)
+        return override[0]
+    extra = _MT_EXTRA_CHAPTERS.get((book, chapter))
+    if extra is not None:
+        return extra[0]
     return english_length
+
+
+def mt_chapter_length(book: str, chapter: int, english_length: int | None) -> int | None:
+    """Return the Hebrew/MT verse count for one chapter."""
+
+    return mt_verse_count(book, chapter, english_length)
+
+
+def chapter_verse_count(
+    book: str,
+    chapter: int,
+    english_length: int | None,
+    scheme: Versification,
+) -> int | None:
+    """Verse count for ``chapter`` once versification has been resolved.
+
+    ``AUTO`` is a request mode, not a length table. Callers resolve it to
+    ``ENGLISH`` or ``MT`` before asking for a count.
+    """
+
+    if scheme == Versification.MT:
+        return mt_verse_count(book, chapter, english_length)
+    return english_length
+
+
+def scheme_chapter_count(book: str, english_chapters: int, scheme: Versification) -> int:
+    """Last chapter number that exists in ``scheme``."""
+
+    if scheme != Versification.MT:
+        return english_chapters
+    highest = english_chapters
+    for name, chapter in _MT_EXTRA_CHAPTERS:
+        if name == book:
+            highest = max(highest, chapter)
+    for name, chapter in _MT_CHAPTER_OVERRIDES:
+        if name == book:
+            highest = max(highest, chapter)
+    return highest
 
 
 def check_mt_versification(

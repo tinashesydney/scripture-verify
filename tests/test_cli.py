@@ -1,6 +1,8 @@
 """CLI exit codes and report formats."""
 
+import io
 import json
+import sys
 from pathlib import Path
 
 from scripture_verify.cli import main
@@ -105,6 +107,86 @@ def test_sefaria_offline_cache_round_trip(tmp_path: Path, capsys):
     assert payload["cached"] is True
     missing = main(["sefaria", "Bava Batra 10a", "--offline", "--cache", str(cache)])
     assert missing == 4
+
+
+def test_audit_accepts_multiple_paths(tmp_path: Path, capsys):
+    first = tmp_path / "a.md"
+    second = tmp_path / "b.md"
+    first.write_text("John 3:99\n", encoding="utf-8")
+    second.write_text("John 3:16. Scripture quotations. Copyright © 2026.\n", encoding="utf-8")
+    code = main(
+        [
+            "audit",
+            str(first),
+            str(second),
+            "--offline",
+            "--no-sefaria",
+            "--no-strongs",
+            "--strict",
+            "--format",
+            "json",
+            "--no-cache",
+        ]
+    )
+    assert code == 1
+    report = json.loads(capsys.readouterr().out)
+    assert report["files"] == [str(first), str(second)]
+    assert any(finding["code"] == "SV101" for finding in report["findings"])
+
+
+def test_clean_crossway_strict_exits_zero(tmp_path: Path, capsys):
+    doc = tmp_path / "clean.md"
+    doc.write_text(
+        'John 3:16 "For God so loved the world." '
+        "A short original note stays under the quotation ceiling. "
+        "Scripture quotations are from the ESV Bible. Copyright © 2001 by Crossway. Used by permission.\n",
+        encoding="utf-8",
+    )
+    code = main(
+        [
+            "audit",
+            str(doc),
+            "--offline",
+            "--profile",
+            "crossway-esv-2025",
+            "--strict",
+            "--format",
+            "json",
+            "--no-cache",
+        ]
+    )
+    assert code == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["summary"]["errors"] == 0
+    assert payload["summary"]["warnings"] == 0
+    codes = {finding["code"] for finding in payload["findings"]}
+    assert "SV503" not in codes
+    assert "SV504" not in codes
+
+
+def test_json_stdout_is_utf8_when_encoding_is_cp1252(tmp_path: Path, monkeypatch):
+    doc = tmp_path / "note.md"
+    doc.write_text("hesed (H2617)\n", encoding="utf-8")
+    buffer = io.BytesIO()
+    wrapper = io.TextIOWrapper(buffer, encoding="cp1252", errors="strict")
+    monkeypatch.setattr(sys, "stdout", wrapper)
+    code = main(
+        [
+            "audit",
+            str(doc),
+            "--offline",
+            "--no-sefaria",
+            "--format",
+            "json",
+            "--no-cache",
+        ]
+    )
+    assert code == 0
+    wrapper.flush()
+    text = buffer.getvalue().decode("utf-8")
+    payload = json.loads(text)
+    assert any(finding["code"] == "SV302" for finding in payload["findings"])
+    assert "חֵסֵד" in text
 
 
 def test_directory_audit_skips_hidden_files(tmp_path: Path, capsys):

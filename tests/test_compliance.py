@@ -47,7 +47,9 @@ def test_repeated_verse_is_one_unique_verse():
 
 
 NOTICE = "Scripture quotations. Copyright © 2026. Used by permission."
-CAPPED_PROFILES = ("crossway-esv-2025", "biblica-niv", "tyndale-nlt", "thomas-nelson-nkjv")
+HALF_BOOK_PROFILES = ("crossway-esv-2025", "thomas-nelson-nkjv")
+COMPLETE_BOOK_PROFILES = ("biblica-niv", "tyndale-nlt", "lockman-nasb")
+CAPPED_PROFILES = HALF_BOOK_PROFILES + COMPLETE_BOOK_PROFILES
 SHORT_BOOK_FAILURES = (
     ("2 John 1-7", "2 John", 7, 13),
     ("3 John 1-8", "3 John", 8, 15),
@@ -66,26 +68,34 @@ def test_short_book_canonical_verse_counts():
     assert BY_NAME["Haggai"].verse_total == 38
 
 
-def test_capped_profiles_use_strict_single_book_limit():
-    for profile_id in CAPPED_PROFILES:
+def test_capped_profiles_use_exact_single_book_rules():
+    for profile_id in HALF_BOOK_PROFILES:
         profile = get_profile(profile_id)
         assert profile.max_verses == 500
         assert profile.max_book_percent == 50.0
+        assert profile.book_percent_operator == "gt"
         assert profile.is_over_book_percent(6, 13) is False
         assert profile.is_over_book_percent(7, 13) is True
-        assert profile.is_over_book_percent(19, 38) is True
-        assert profile.is_over_book_percent(18, 38) is False
+        assert profile.is_over_book_percent(19, 38) is False
+        assert profile.is_over_book_percent(20, 38) is True
+    for profile_id in COMPLETE_BOOK_PROFILES:
+        profile = get_profile(profile_id)
+        assert profile.max_book_percent == 100.0
+        assert profile.book_percent_operator == "gte"
+        assert profile.is_over_book_percent(12, 13) is False
+        assert profile.is_over_book_percent(13, 13) is True
     nkjv = get_profile("thomas-nelson-nkjv")
     assert nkjv.publisher == "Thomas Nelson"
     assert nkjv.max_percent == 25.0
     assert nkjv.percent_operator == "gte"
     assert nkjv.verse_operator == "gt"
     assert nkjv.require_copyright is True
-    assert get_profile("lockman-nasb").max_book_percent is None
-    assert get_profile("lockman-nasb").is_over_book_percent(13, 13) is False
+    assert get_profile("crossway-esv-2025").max_verses == 500
+    assert get_profile("biblica-niv").max_verses == 500
+    assert get_profile("tyndale-nlt").max_verses == 500
 
 
-@pytest.mark.parametrize("profile_id", CAPPED_PROFILES)
+@pytest.mark.parametrize("profile_id", HALF_BOOK_PROFILES)
 @pytest.mark.parametrize("citation,book,quoted,total", SHORT_BOOK_FAILURES)
 def test_short_book_over_half_fails_every_capped_profile(profile_id, citation, book, quoted, total):
     report = check_compliance(f"{citation}. {NOTICE}", "cap.md", profile=profile_id)
@@ -124,36 +134,48 @@ def test_two_john_six_of_thirteen_passes(profile_id):
     ]
 
 
-def test_lockman_does_not_apply_the_single_book_cap():
-    report = check_compliance(f"2 John 1-13. {NOTICE}", "cap.md", profile="lockman-nasb")
-    assert report.verse_occurrences == 13
-    assert report.max_book_percent is None
-    assert report.book_shares == []
-    assert report.over_book_limit is False
-    assert not any(finding.code == "SV505" for finding in report.findings)
+def test_lockman_complete_book_fails_and_partial_passes():
+    partial = check_compliance(f"2 John 1-12. {NOTICE}", "cap.md", profile="lockman-nasb")
+    assert partial.verse_occurrences == 12
+    assert partial.max_book_percent == 100.0
+    assert partial.over_book_limit is False
+    assert not any(finding.code == "SV505" for finding in partial.findings)
+
+    complete = check_compliance(f"2 John 1-13. {NOTICE}", "cap.md", profile="lockman-nasb")
+    assert complete.verse_occurrences == 13
+    assert complete.over_book_limit is True
+    hits = [finding for finding in complete.findings if finding.code == "SV505"]
+    assert len(hits) == 1
+    assert hits[0].details["quoted_verses"] == 13
+    assert hits[0].details["book_verses"] == 13
 
 
-def test_exact_half_of_haggai_fails_and_one_verse_under_passes():
+def test_exact_half_of_haggai_passes_and_one_verse_over_fails():
     half = check_compliance(f"Haggai 1:1-15; Haggai 2:1-4. {NOTICE}", "half.md", profile="crossway-esv-2025")
     assert half.verse_occurrences == 19
     assert half.book_shares[0]["book"] == "Haggai"
     assert half.book_shares[0]["quoted_verses"] == 19
     assert half.book_shares[0]["book_verses"] == 38
     assert half.book_shares[0]["book_percent"] == 50.0
-    assert half.over_book_limit is True
+    assert half.over_book_limit is False
 
-    under = check_compliance(f"Haggai 1:1-15; Haggai 2:1-3. {NOTICE}", "half.md", profile="thomas-nelson-nkjv")
-    assert under.verse_occurrences == 18
-    assert under.book_shares[0]["quoted_verses"] == 18
-    assert under.over_book_limit is False
+    over = check_compliance(f"Haggai 1:1-15; Haggai 2:1-5. {NOTICE}", "half.md", profile="thomas-nelson-nkjv")
+    assert over.verse_occurrences == 20
+    assert over.book_shares[0]["quoted_verses"] == 20
+    assert over.over_book_limit is True
+    assert any(finding.code == "SV505" for finding in over.findings)
 
 
 def test_book_cap_uses_unique_verses_not_repeated_occurrences():
-    overlap = check_compliance(f"2 John 1-4. 2 John 4-7. {NOTICE}", "overlap.md", profile="tyndale-nlt")
+    overlap = check_compliance(f"2 John 1-4. 2 John 4-7. {NOTICE}", "overlap.md", profile="crossway-esv-2025")
     assert overlap.verse_occurrences == 8
     assert overlap.unique_verses == 7
     assert overlap.book_shares[0]["quoted_verses"] == 7
     assert overlap.over_book_limit is True
+
+    under_complete = check_compliance(f"2 John 1-4. 2 John 4-7. {NOTICE}", "overlap.md", profile="tyndale-nlt")
+    assert under_complete.book_shares[0]["quoted_verses"] == 7
+    assert under_complete.over_book_limit is False
 
     repeated = check_compliance(f"2 John 1. 2 John 1. 2 John 1. {NOTICE}", "repeat.md", profile="biblica-niv")
     assert repeated.verse_occurrences == 3
@@ -176,6 +198,65 @@ def test_book_cap_sets_permissions_dimension(tmp_path):
     under_report = audit_path(under, AuditOptions(sefaria=False, profile="thomas-nelson-nkjv"))
     assert under_report.compliance[0].over_book_limit is False
     assert under_report.dimensions["permissions_status"] == "pass"
+
+
+@pytest.mark.parametrize("profile_id", COMPLETE_BOOK_PROFILES)
+def test_complete_book_fails_and_twelve_of_thirteen_passes(profile_id):
+    under = check_compliance(f"2 John 1-12. {NOTICE}", "cap.md", profile=profile_id)
+    assert under.verse_occurrences == 12
+    assert under.over_book_limit is False
+    assert not any(finding.code == "SV505" for finding in under.findings)
+
+    over = check_compliance(f"2 John 1-13. {NOTICE}", "cap.md", profile=profile_id)
+    assert over.verse_occurrences == 13
+    assert over.over_book_limit is True
+    hits = [finding for finding in over.findings if finding.code == "SV505"]
+    assert len(hits) == 1
+    assert hits[0].details["quoted_verses"] == 13
+    assert hits[0].details["book_verses"] == 13
+
+
+def _quotation_of_ratio(scripture_words: int, total_words: int) -> str:
+    quoted = " ".join(["alpha"] * scripture_words)
+    notice = "Scripture quotations are from the ESV Bible. Copyright © 2001 by Crossway."
+    core = f'John 3:16 "{quoted}" {notice}'
+    from scripture_verify.compliance import _WORD
+
+    have = len(_WORD.findall(core))
+    pad = total_words - have
+    assert pad >= 0
+    return core + " " + " ".join(["beta"] * pad)
+
+
+def test_unrounded_percent_boundaries():
+    under = check_compliance(_quotation_of_ratio(2499, 9997), "under.md", profile="crossway-esv-2025")
+    assert under.scripture_words == 2499
+    assert under.total_words == 9997
+    assert under.scripture_percent == 25.0
+    assert under.over_percent_limit is False
+    assert not any(finding.code == "SV502" for finding in under.findings)
+
+    over = check_compliance(_quotation_of_ratio(6251, 25000), "over.md", profile="tyndale-nlt")
+    assert over.scripture_words == 6251
+    assert over.total_words == 25000
+    assert over.scripture_percent == 25.0
+    assert over.over_percent_limit is True
+    assert any(finding.code == "SV502" for finding in over.findings)
+
+
+def test_long_quotation_is_not_dropped():
+    words = " ".join(["alpha"] * 1200)
+    assert len(words) > 4000
+    report = check_compliance(f'John 3:16 "{words}"', "long.md")
+    assert report.scripture_words == 1200
+
+
+def test_bare_copyright_tokens_do_not_satisfy_notice():
+    for text in ("ESV John 3:16.", "copyright John 3:16.", "See the ESV copyright page. John 3:16."):
+        report = check_compliance(text, "bare.md", require_copyright=True)
+        assert report.copyright_notice is False
+        assert report.missing_copyright is True
+        assert any(finding.code == "SV503" for finding in report.findings)
 
 
 def test_long_book_partial_quotation_stays_under_the_cap():
