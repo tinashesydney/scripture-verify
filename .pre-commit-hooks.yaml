@@ -1,0 +1,13 @@
+- id: scripture-verify
+  name: scripture-verify (citation & publisher linter)
+  description: Verify Scripture citations, publisher quotation profiles, Strong's numbers, and rabbinic references.
+  entry: scripture-verify audit --offline --strict
+  language: python
+  types_or: [markdown, text]
+
+- id: scripture-verify-osf
+  name: scripture-verify osf validate
+  description: Validate Open Study Format (OSF v1) JSON study files against JSON Schema 2020-12.
+  entry: scripture-verify osf validate
+  language: python
+  files: '.osf.json$'

@@ -1,0 +1,11 @@
+cff-version: 1.2.0
+message: "If you use this software or the Open Study Format (OSF v1) in research or publishing, please cite it as below."
+title: "scripture-verify: Deterministic Linter for Scripture Citations, Publisher Rights & OSF v1"
+version: "2.0.0"
+date-released: "2026-12-20"
+license: MIT
+authors:
+  - family-names: "Sydney"
+    given-names: "Tinashe"
+repository-code: "https://github.com/tinashesydney/scripture-verify"
+url: "https://github.com/tinashesydney/scripture-verify"

@@ -1,0 +1,73 @@
+name: "Scripture Verify"
+description: "Lint Scripture citations, publisher quotation limits, Strong's numbers, and rabbinic references with optional SARIF upload."
+author: "Tinashe Sydney"
+branding:
+  icon: "book-open"
+  color: "blue"
+
+inputs:
+  path:
+    description: "File or directory to audit"
+    required: false
+    default: "."
+  profile:
+    description: "Dated publisher quotation profile (lockman-nasb, crossway-esv-2025, biblica-niv, tyndale-nlt)"
+    required: false
+    default: ""
+  strict:
+    description: "Fail the step on errors/warnings"
+    required: false
+    default: "true"
+  offline:
+    description: "Use bundled offline Sefaria snapshot only (recommended for deterministic CI)"
+    required: false
+    default: "true"
+  format:
+    description: "Output format (text, json, markdown, sarif)"
+    required: false
+    default: "sarif"
+  sarif-file:
+    description: "Path to write SARIF output when format=sarif"
+    required: false
+    default: "scripture-verify.sarif"
+  upload-sarif:
+    description: "Upload SARIF results to GitHub Code Scanning"
+    required: false
+    default: "false"
+
+runs:
+  using: "composite"
+  steps:
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: "3.12"
+
+    - name: Install scripture-verify
+      shell: bash
+      run: pip install --upgrade scripture-verify
+
+    - name: Run scripture-verify
+      shell: bash
+      run: |
+        ARGS=("audit" "${{ inputs.path }}" "--format" "${{ inputs.format }}")
+        if [ -n "${{ inputs.profile }}" ]; then
+          ARGS+=("--profile" "${{ inputs.profile }}")
+        fi
+        if [ "${{ inputs.offline }}" = "true" ]; then
+          ARGS+=("--offline")
+        fi
+        if [ "${{ inputs.strict }}" = "true" ]; then
+          ARGS+=("--strict")
+        fi
+        if [ "${{ inputs.format }}" = "sarif" ]; then
+          scripture-verify "${ARGS[@]}" > "${{ inputs.sarif-file }}"
+        else
+          scripture-verify "${ARGS[@]}"
+        fi
+
+    - name: Upload SARIF to GitHub Code Scanning
+      if: always() && inputs.format == 'sarif' && inputs.upload-sarif == 'true'
+      uses: github/codeql-action/upload-sarif@v3
+      with:
+        sarif_file: ${{ inputs.sarif-file }}

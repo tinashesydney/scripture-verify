@@ -1,0 +1,54 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "scripture-verify"
+version = "2.0.0"
+description = "Deterministic linter for Scripture citations, dated publisher quotation profiles, rabbinic references, Strong's numbers, and Open Study Format (OSF v1) files."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.10"
+authors = [{ name = "Tinashe Sydney", email = "tinashe@users.noreply.github.com" }]
+keywords = ["bible", "sefaria", "scripture", "talmud", "strongs", "citation", "linter", "sarif", "mcp", "osf"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Religion",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Religion",
+    "Topic :: Software Development :: Quality Assurance",
+]
+dependencies = ["rich>=13", "jsonschema>=4.20"]
+
+[project.optional-dependencies]
+mcp = ["mcp>=1.0"]
+dev = ["pytest>=8", "jsonschema>=4.20"]
+
+[project.scripts]
+scripture-verify = "scripture_verify.cli:main"
+scripture-verify-mcp = "scripture_verify.mcp_server:main"
+
+[project.urls]
+Homepage = "https://github.com/tinashesydney/scripture-verify"
+Documentation = "https://github.com/tinashesydney/scripture-verify#readme"
+Repository = "https://github.com/tinashesydney/scripture-verify"
+Issues = "https://github.com/tinashesydney/scripture-verify/issues"
+
+[tool.hatch.build.targets.wheel]
+packages = ["scripture_verify"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+markers = [
+    "live: tests that call the live Sefaria API (set SEFARIA_LIVE=1)",
+]
+addopts = "-m 'not live'"

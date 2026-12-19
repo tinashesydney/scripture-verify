@@ -1,0 +1,361 @@
+"""Validate Strong's numbers and glosses against the bundled core lexicon."""
+
+from __future__ import annotations
+
+import csv
+import json
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from scripture_verify.lexicon_data import CORE_ROWS
+from scripture_verify.models import ERROR, INFO, Finding
+from scripture_verify.textutil import line_number, mask_unsearchable
+
+HEBREW_MAX = 8674
+GREEK_MAX = 5624
+
+_MALFORMED = re.compile(r"(?<![A-Za-z0-9])([HGhg])[ \t]*(\d{1,6})([A-Za-z])\b")
+_SIGNED = re.compile(r"(?<![A-Za-z0-9])([HGhg])[ \t]*-[ \t]*(\d+)")
+_VALID = re.compile(r"(?<![A-Za-z0-9])([HGhg])[ \t]*(0*\d{1,5})(?![A-Za-z0-9])")
+_BEFORE_GLOSS = re.compile(
+    r"((?:[A-Za-z][A-Za-z'’\-/]*[ \t]+){0,5}[A-Za-z][A-Za-z'’\-/]*)[ \t]*\([ \t]*$"
+)
+_AFTER_GLOSS = re.compile(r"^[ \t]*\([ \t]*([^)]{1,48})\)")
+_CUE = re.compile(r"(?i)strong|hebrew|greek|lemma")
+_GLOSS_FUNCTION = {
+    "a",
+    "an",
+    "and",
+    "as",
+    "called",
+    "for",
+    "greek",
+    "hebrew",
+    "is",
+    "means",
+    "meaning",
+    "of",
+    "or",
+    "term",
+    "the",
+    "word",
+}
+
+
+@dataclass
+class Lexeme:
+    """One Strong's entry used to check a nearby gloss."""
+
+    number: str
+    lemma: str
+    transliteration: str
+    gloss: str
+    aliases: tuple[str, ...] = field(default_factory=tuple)
+
+    def to_dict(self) -> dict:
+        return {
+            "number": self.number,
+            "lemma": self.lemma,
+            "transliteration": self.transliteration,
+            "gloss": self.gloss,
+            "aliases": list(self.aliases),
+        }
+
+
+def core_lexicon() -> dict[str, Lexeme]:
+    entries: dict[str, Lexeme] = {}
+    for number, lemma, transliteration, gloss, aliases in CORE_ROWS:
+        entries[number] = Lexeme(
+            number=number,
+            lemma=lemma,
+            transliteration=transliteration,
+            gloss=gloss,
+            aliases=tuple(part.strip() for part in aliases.split("|") if part.strip()),
+        )
+    return entries
+
+
+def load_lexicon(path: Path | None = None) -> dict[str, Lexeme]:
+    """Return the bundled lexicon, extended by a JSON or CSV file when given."""
+
+    entries = core_lexicon()
+    if path is None:
+        return entries
+    extra = _read_extension(path)
+    for number, lexeme in extra.items():
+        current = entries.get(number)
+        if current is None:
+            entries[number] = lexeme
+            continue
+        aliases = list(dict.fromkeys((*current.aliases, *lexeme.aliases)))
+        entries[number] = Lexeme(
+            number=number,
+            lemma=lexeme.lemma or current.lemma,
+            transliteration=lexeme.transliteration or current.transliteration,
+            gloss=lexeme.gloss or current.gloss,
+            aliases=tuple(aliases),
+        )
+    return entries
+
+
+def _read_extension(path: Path) -> dict[str, Lexeme]:
+    suffix = path.suffix.lower()
+    if suffix == ".json":
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        return _lexemes_from_json(payload)
+    if suffix == ".csv":
+        with path.open(encoding="utf-8", newline="") as handle:
+            return _lexemes_from_csv(csv.DictReader(handle))
+    raise ValueError(f"lexicon extension {path} must be .json or .csv")
+
+
+def _split_aliases(value: object) -> tuple[str, ...]:
+    if value is None:
+        return ()
+    if isinstance(value, list):
+        return tuple(str(item).strip() for item in value if str(item).strip())
+    text = str(value).strip()
+    if not text:
+        return ()
+    return tuple(part.strip() for part in re.split(r"[|;]", text) if part.strip())
+
+
+def _clean_number(value: str) -> str:
+    text = value.strip().upper().replace(" ", "")
+    match = re.fullmatch(r"([HG])0*(\d+)", text)
+    if not match:
+        raise ValueError(f"invalid Strong's number in lexicon extension: {value}")
+    return f"{match.group(1)}{int(match.group(2))}"
+
+
+def _lexemes_from_json(payload: object) -> dict[str, Lexeme]:
+    if isinstance(payload, list):
+        items = payload
+    elif isinstance(payload, dict):
+        items = []
+        for key, value in payload.items():
+            if isinstance(value, dict):
+                row = dict(value)
+                row.setdefault("number", key)
+                items.append(row)
+            else:
+                raise ValueError("JSON lexicon values must be objects")
+    else:
+        raise ValueError("JSON lexicon must be an object or a list")
+    entries: dict[str, Lexeme] = {}
+    for row in items:
+        if not isinstance(row, dict) or "number" not in row:
+            raise ValueError("each JSON lexicon entry needs a number")
+        number = _clean_number(str(row["number"]))
+        entries[number] = Lexeme(
+            number=number,
+            lemma=str(row.get("lemma") or ""),
+            transliteration=str(row.get("transliteration") or ""),
+            gloss=str(row.get("gloss") or ""),
+            aliases=_split_aliases(row.get("aliases")),
+        )
+    return entries
+
+
+def _lexemes_from_csv(reader: csv.DictReader) -> dict[str, Lexeme]:
+    entries: dict[str, Lexeme] = {}
+    for row in reader:
+        if not row.get("number"):
+            continue
+        number = _clean_number(row["number"])
+        entries[number] = Lexeme(
+            number=number,
+            lemma=(row.get("lemma") or "").strip(),
+            transliteration=(row.get("transliteration") or "").strip(),
+            gloss=(row.get("gloss") or "").strip(),
+            aliases=_split_aliases(row.get("aliases")),
+        )
+    return entries
+
+
+def _compact(text: str) -> str:
+    folded = text.lower().replace("’", "'")
+    return re.sub(r"[^a-z0-9]+", "", folded)
+
+
+def gloss_matches(gloss: str, lexeme: Lexeme) -> bool:
+    """Return whether an explicit gloss agrees with the lexicon entry."""
+
+    if lexeme.lemma and lexeme.lemma in gloss:
+        return True
+    target = _compact(gloss)
+    if not target:
+        return False
+    candidates = [lexeme.transliteration, lexeme.gloss, *lexeme.aliases]
+    compacts = [folded for item in candidates if (folded := _compact(item))]
+    if target in compacts:
+        return True
+    words = [_compact(word) for word in re.split(r"[^A-Za-z0-9]+", gloss)]
+    words = [word for word in words if len(word) >= 4]
+    if len(words) >= 2 and all(word in compacts for word in words):
+        return True
+    return False
+
+
+def _gloss_words(phrase: str) -> str | None:
+    """Keep the lexical words next to a Strong's number, not the whole sentence."""
+
+    words = phrase.split()
+    if not words:
+        return None
+    while len(words) > 1 and words[0].lower() in _GLOSS_FUNCTION:
+        words = words[1:]
+    last_function = -1
+    for index, word in enumerate(words[:-1]):
+        if word.lower() in _GLOSS_FUNCTION:
+            last_function = index
+    if last_function >= 0:
+        words = words[last_function + 1 :]
+    if not words:
+        return None
+    return " ".join(words)
+
+
+def _explicit_gloss(text: str, start: int, end: int) -> str | None:
+    before = text[max(0, start - 80) : start]
+    leading = _BEFORE_GLOSS.search(before)
+    if leading:
+        return _gloss_words(leading.group(1))
+    following = _AFTER_GLOSS.match(text[end : end + 80])
+    if following:
+        return following.group(1).strip()
+    return None
+
+
+def _low_number_kept(text: str, start: int, end: int, number: int, digits: str) -> bool:
+    if number > 6:
+        return True
+    if len(digits) > len(str(number)):
+        return True
+    if start > 0 and text[start - 1] == "(":
+        return True
+    if _CUE.search(text[max(0, start - 30) : start]):
+        return True
+    return False
+
+
+def _overlaps(start: int, end: int, spans: list[tuple[int, int]]) -> bool:
+    return any(start < right and left < end for left, right in spans)
+
+
+def check_strongs(text: str, path: str, lexicon: dict[str, Lexeme] | None = None) -> list[Finding]:
+    """Check Strong's numbers in ``text``.
+
+    Malformed numbers and numbers outside H1-H8674 or G1-G5624 are errors.
+    A gloss in parentheses that contradicts the bundled or extended lexicon is
+    also an error. In-range numbers are notes. H1-H6 and G1-G6 are ignored
+    unless they are padded, parenthesized, or cued with a word such as
+    "Strong's" or "Hebrew", so a Markdown heading level is not a hit.
+    """
+
+    entries = lexicon if lexicon is not None else core_lexicon()
+    masked = mask_unsearchable(text)
+    findings: list[Finding] = []
+    occupied: list[tuple[int, int]] = []
+
+    for match in _MALFORMED.finditer(masked):
+        raw = text[match.start() : match.end()]
+        findings.append(
+            Finding(
+                verifier="strongs",
+                severity=ERROR,
+                message=f"Malformed Strong's number {raw!r}.",
+                path=path,
+                line=line_number(text, match.start()),
+                ref=raw,
+            )
+        )
+        occupied.append((match.start(), match.end()))
+
+    for match in _SIGNED.finditer(masked):
+        if _overlaps(match.start(), match.end(), occupied):
+            continue
+        raw = text[match.start() : match.end()]
+        findings.append(
+            Finding(
+                verifier="strongs",
+                severity=ERROR,
+                message=f"Malformed Strong's number {raw!r}.",
+                path=path,
+                line=line_number(text, match.start()),
+                ref=raw,
+            )
+        )
+        occupied.append((match.start(), match.end()))
+
+    for match in _VALID.finditer(masked):
+        if _overlaps(match.start(), match.end(), occupied):
+            continue
+        language = match.group(1).upper()
+        digits = match.group(2)
+        number = int(digits)
+        if not _low_number_kept(masked, match.start(), match.end(), number, digits):
+            continue
+        canonical = f"{language}{number}"
+        raw = text[match.start() : match.end()]
+        line = line_number(text, match.start())
+        limit = HEBREW_MAX if language == "H" else GREEK_MAX
+        kind = "Hebrew" if language == "H" else "Greek"
+        if number < 1 or number > limit:
+            findings.append(
+                Finding(
+                    verifier="strongs",
+                    severity=ERROR,
+                    code="SV301",
+                    message=f"{canonical} is outside the {kind} Strong's range {language}1–{language}{limit}.",
+                    path=path,
+                    line=line,
+                    ref=canonical,
+                    details={"raw": raw},
+                )
+            )
+            continue
+        lexeme = entries.get(canonical)
+        gloss = _explicit_gloss(masked, match.start(), match.end())
+        if lexeme and gloss and not gloss_matches(gloss, lexeme):
+            findings.append(
+                Finding(
+                    verifier="strongs",
+                    severity=ERROR,
+                    code="SV302",
+                    message=(
+                        f"Suspicious gloss for {canonical} ({lexeme.transliteration}, {lexeme.gloss}): "
+                        f"{gloss!r} does not match the lexicon."
+                    ),
+                    path=path,
+                    line=line,
+                    ref=canonical,
+                    details={"gloss": gloss, "lemma": lexeme.lemma, "expected": lexeme.gloss},
+                )
+            )
+            continue
+        if lexeme and gloss:
+            message = f"{canonical} {lexeme.lemma} ({lexeme.transliteration}) matches gloss {gloss!r}."
+        elif lexeme:
+            message = (
+                f"{canonical} {lexeme.lemma} ({lexeme.transliteration}, {lexeme.gloss}) is in range."
+            )
+        else:
+            message = (
+                f"{canonical} is within the {kind} range {language}1–{language}{limit}. "
+                "It is not in the bundled core lexicon, so no gloss was checked."
+            )
+        findings.append(
+            Finding(
+                verifier="strongs",
+                severity=INFO,
+                code="SV303" if not lexeme else "SV302",
+                message=message,
+                path=path,
+                line=line,
+                ref=canonical,
+                details={"lemma": lexeme.lemma, "gloss": lexeme.gloss} if lexeme else {},
+            )
+        )
+    return findings
