@@ -43,7 +43,7 @@ def test_refs_and_osf_hash_use_the_bounded_reader(tmp_path: Path, monkeypatch, c
     assert "byte limit" in capsys.readouterr().err
     study = tmp_path / "study.json"
     study.write_text("{}\n", encoding="utf-8")
-    monkeypatch.setattr("scripture_verify.cli.OSF_MAX_BYTES", 1)
+    monkeypatch.setattr("scripture_verify.osf.OSF_MAX_BYTES", 1)
     assert main(["osf", "hash", str(study)]) == EXIT_USAGE
     assert "byte limit" in capsys.readouterr().err
 

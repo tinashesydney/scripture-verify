@@ -29,9 +29,11 @@ GREEK_UNASSIGNED_NUMBERS: frozenset[int] = frozenset({2717, *range(3203, 3303)})
 GREEK_EXCLUDED_CONCORDANCE_KEYS: frozenset[int] = frozenset({1400, 1418, 4452, 5104})
 GREEK_STRONGS_DENYLIST: frozenset[int] = GREEK_UNASSIGNED_NUMBERS | GREEK_EXCLUDED_CONCORDANCE_KEYS
 
-_MALFORMED = re.compile(r"(?<![A-Za-z0-9])([HGhg])[ \t]*(\d{1,6})([A-Za-z])\b")
+_MALFORMED = re.compile(r"(?<![A-Za-z0-9])([HGhg])[ \t]*(\d+)([A-Za-z])\b")
 _SIGNED = re.compile(r"(?<![A-Za-z0-9])([HGhg])[ \t]*-[ \t]*(\d+)")
-_VALID = re.compile(r"(?<![A-Za-z0-9])([HGhg])[ \t]*(0*\d{1,5})(?![A-Za-z0-9])")
+_VALID = re.compile(r"(?<![A-Za-z0-9])([HGhg])[ \t]*(0*\d+)(?![A-Za-z0-9])")
+_STRUCTURED_STRONGS = re.compile(r"^([HGhg])(\d+)$")
+_MAX_STRONGS_DIGITS = 18
 _BEFORE_GLOSS = re.compile(
     r"((?:[A-Za-z][A-Za-z'’\-/]*[ \t]+){0,5}[A-Za-z][A-Za-z'’\-/]*)[ \t]*\([ \t]*$"
 )
@@ -271,6 +273,50 @@ def _overlaps(start: int, end: int, spans: list[tuple[int, int]]) -> bool:
     return any(start < right and left < end for left, right in spans)
 
 
+@dataclass(frozen=True)
+class StrongsIdentifier:
+    """One structured Strong's token and the diagnostic it produces, if any."""
+
+    raw: str
+    canonical: str
+    language: str
+    number: int
+    code: str | None = None
+    reason: str | None = None
+
+
+def classify_strongs_identifier(token: str) -> StrongsIdentifier:
+    """Classify a complete Strong's identifier.
+
+    The token must be the whole value: ``H`` or ``G``, then digits, with no
+    spaces or trailing letters. Zero-padding is canonicalized before the
+    range and denylist checks, so ``G02717`` is ``G2717``. More than 18 digits
+    cannot be a concordance key and is malformed rather than a silent miss.
+    """
+
+    match = _STRUCTURED_STRONGS.fullmatch(token)
+    if match is None or len(match.group(2)) > _MAX_STRONGS_DIGITS:
+        return StrongsIdentifier(token, token, "", -1, "SV305", "malformed")
+    language = match.group(1).upper()
+    canonical, number = _canonical_strongs(language, match.group(2))
+    limit = HEBREW_MAX if language == "H" else GREEK_MAX
+    kind = "Hebrew" if language == "H" else "Greek"
+    if number < 1 or number > limit:
+        return StrongsIdentifier(
+            token,
+            canonical,
+            language,
+            number,
+            "SV301",
+            f"outside the {kind} range {language}1–{language}{limit}",
+        )
+    if language == "G":
+        denied = _denylist_reason(number)
+        if denied is not None:
+            return StrongsIdentifier(token, canonical, language, number, "SV304", denied)
+    return StrongsIdentifier(token, canonical, language, number, None, None)
+
+
 def _denylist_reason(number: int) -> str | None:
     """Why a Greek Strong's number is rejected, or None when it may be used."""
 
@@ -338,11 +384,30 @@ def check_strongs(text: str, path: str, lexicon: dict[str, Lexeme] | None = None
             continue
         language = match.group(1).upper()
         digits = match.group(2)
+        raw = text[match.start() : match.end()]
+        line = prepared.line_number(match.start())
+        if len(digits) > _MAX_STRONGS_DIGITS:
+            limit = HEBREW_MAX if language == "H" else GREEK_MAX
+            kind = "Hebrew" if language == "H" else "Greek"
+            findings.append(
+                Finding(
+                    verifier="strongs",
+                    severity=emitted_severity("SV301"),
+                    code="SV301",
+                    message=(
+                        f"{raw} is outside the {kind} Strong's range "
+                        f"{language}1–{language}{limit}."
+                    ),
+                    path=path,
+                    line=line,
+                    ref=raw,
+                    details={"raw": raw},
+                )
+            )
+            continue
         canonical, number = _canonical_strongs(language, digits)
         if not _low_number_kept(masked, match.start(), match.end(), number, digits):
             continue
-        raw = text[match.start() : match.end()]
-        line = prepared.line_number(match.start())
         limit = HEBREW_MAX if language == "H" else GREEK_MAX
         kind = "Hebrew" if language == "H" else "Greek"
         if number < 1 or number > limit:
@@ -414,3 +479,65 @@ def check_strongs(text: str, path: str, lexicon: dict[str, Lexeme] | None = None
             )
         )
     return findings
+
+
+def structured_strongs_findings(
+    token: str,
+    path: str,
+    lexicon: dict[str, Lexeme] | None = None,
+    gloss: str = "",
+) -> list[Finding]:
+    """Validate one OSF ``strong`` field as a complete identifier.
+
+    Prose scanning can miss a long digit run or treat ``G27 17`` as ``G27``.
+    A structured field has to match entirely, including the numeric range and
+    the Greek denylist, before a gloss is compared with the lexicon.
+    """
+
+    classified = classify_strongs_identifier(token)
+    if classified.code == "SV305":
+        return [
+            Finding(
+                verifier="strongs",
+                severity=emitted_severity("SV305"),
+                code="SV305",
+                message=f"Malformed Strong's number {token!r}.",
+                path=path,
+                ref=token,
+                details={"raw": token},
+            )
+        ]
+    if classified.code == "SV301":
+        return [
+            Finding(
+                verifier="strongs",
+                severity=emitted_severity("SV301"),
+                code="SV301",
+                message=f"{classified.canonical} is {classified.reason}.",
+                path=path,
+                ref=classified.canonical,
+                details={"raw": token},
+            )
+        ]
+    if classified.code == "SV304":
+        return [
+            Finding(
+                verifier="strongs",
+                severity=emitted_severity("SV304"),
+                code="SV304",
+                message=(
+                    f"{classified.canonical} is an invalid/unassigned Strong's number "
+                    f"({classified.reason}). "
+                    f"It falls inside G1–G{GREEK_MAX} but is not a usable concordance key."
+                ),
+                path=path,
+                ref=classified.canonical,
+                details={"raw": token, "reason": classified.reason},
+            )
+        ]
+    sample = f"{gloss} ({classified.canonical})" if gloss else f"({classified.canonical})"
+    return [
+        finding
+        for finding in check_strongs(sample, path, lexicon)
+        if finding.code in {"SV302", "SV303"}
+    ]

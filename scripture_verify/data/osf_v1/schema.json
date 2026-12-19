@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/tinashesydney/scripture-verify/blob/main/osf/v1/schema.json",
   "title": "Open Study Format (OSF v1)",
-  "description": "Shared, versioned JSON schema for biblical studies verified by scripture-verify, exported by open-bible-magazine-builder, and explored in covenant-explorer.",
+  "description": "Shared, versioned JSON schema for biblical studies verified by scripture-verify, exported by open-bible-magazine-builder, and explored in covenant-explorer. SV604 requires every id in the document, including the study id and ids on extension objects, to be unique across the whole file. SV603 checks each reference against the single collection that field names; an id that exists only in another collection is still dangling. Optional URI properties such as source_url must be omitted when absent. An empty string is not a URI.",
   "type": "object",
   "required": [
     "osf_version",
@@ -22,6 +22,7 @@
       "const": "1.0"
     },
     "id": {
+      "description": "Study id. It shares one global namespace with every other id in the document (SV604), including collection entries and extension objects.",
       "type": "string",
       "pattern": "^[a-z0-9][a-z0-9-]*$",
       "maxLength": 256
@@ -614,7 +615,9 @@
             "maxLength": 65536
           },
           "source_url": {
+            "description": "Absolute URI. Omit this property when there is no URL. An empty string is not a URI and is rejected. The pattern requires a scheme and rejects Unicode spaces that JavaScript treats as whitespace.",
             "type": "string",
+            "minLength": 1,
             "pattern": "^[A-Za-z][A-Za-z0-9+.-]*:\\S+$",
             "maxLength": 65536
           },

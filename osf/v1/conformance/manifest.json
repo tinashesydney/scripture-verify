@@ -26,6 +26,12 @@
       "severity": "error"
     },
     {
+      "path": "invalid/cross-collection-id.json",
+      "outcome": "fail",
+      "code": "SV604",
+      "severity": "error"
+    },
+    {
       "path": "invalid/dangling-topic-id.json",
       "outcome": "fail",
       "code": "SV603",
@@ -41,6 +47,12 @@
       "path": "invalid/duplicate-id.json",
       "outcome": "fail",
       "code": "SV604",
+      "severity": "error"
+    },
+    {
+      "path": "invalid/empty-source-url.json",
+      "outcome": "fail",
+      "code": "SV601",
       "severity": "error"
     },
     {
@@ -95,6 +107,12 @@
       "path": "invalid/nonportable-neg-1e16.json",
       "outcome": "fail",
       "code": "SV605",
+      "severity": "error"
+    },
+    {
+      "path": "invalid/root-id-collision.json",
+      "outcome": "fail",
+      "code": "SV604",
       "severity": "error"
     },
     {

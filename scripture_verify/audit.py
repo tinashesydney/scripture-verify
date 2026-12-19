@@ -151,18 +151,23 @@ def derive_dimensions(
     sefaria: bool = True,
     strongs: bool = True,
     offline: bool = False,
+    permissions: bool | None = None,
 ) -> dict[str, str]:
     """Score each verification dimension from ``findings`` alone.
 
     A dimension that was not asked to run, or that had nothing to look up,
-    stays ``not_checked``. Offline mode does not by itself mean
-    ``offline_snapshot``: that value requires a snapshot hit (``SV402``).
-    A lock miss (``SV404``) with no snapshot hit stays ``not_checked``.
-    ``quotation_match`` stays ``not_checked`` because bounds mode does not
-    compare quotation text with an edition corpus.
+    stays ``not_checked``. ``permissions`` defaults to ``scripture`` because a
+    manuscript compliance check is what can establish publisher permissions.
+    Pass ``permissions=False`` when scripture references were parsed but no
+    publisher assessment ran, including ``osf verify``. Offline mode does not
+    by itself mean ``offline_snapshot``: that value requires a snapshot hit
+    (``SV402``). A lock miss (``SV404``) with no snapshot hit stays
+    ``not_checked``. ``quotation_match`` stays ``not_checked`` because bounds
+    mode does not compare quotation text with an edition corpus.
     """
 
     dims = default_dimensions()
+    assess_permissions = scripture if permissions is None else permissions
 
     if scripture or sefaria:
         ref_errors = [
@@ -172,7 +177,7 @@ def derive_dimensions(
         ]
         dims["reference_exists"] = "fail" if ref_errors else "pass"
 
-    if scripture:
+    if assess_permissions:
         perm_errors = [
             finding
             for finding in findings
@@ -189,6 +194,8 @@ def derive_dimensions(
             dims["permissions_status"] = "warn"
         else:
             dims["permissions_status"] = "pass"
+        dims["quotation_match"] = "not_checked"
+    elif scripture:
         dims["quotation_match"] = "not_checked"
 
     if strongs:
@@ -223,16 +230,6 @@ def derive_dimensions(
 
 
 verification_dimensions = derive_dimensions
-
-
-def _compute_dimensions(findings: list[Finding], options: AuditOptions) -> dict[str, str]:
-    return derive_dimensions(
-        findings,
-        scripture=options.scripture,
-        sefaria=options.sefaria,
-        strongs=options.strongs,
-        offline=options.offline,
-    )
 
 
 def audit_paths(paths: list[Path], options: AuditOptions | None = None) -> AuditReport:
@@ -285,9 +282,11 @@ def audit_paths(paths: list[Path], options: AuditOptions | None = None) -> Audit
             )
         )
     if empty_dirs and not files:
-        report.observed_dimensions = _compute_dimensions(report.findings, options)
-        report.effective_dimensions = dict(report.observed_dimensions)
-        report.dimensions = dict(report.effective_dimensions)
+        # Nothing was read, so no dimension can pass.
+        untouched = default_dimensions()
+        report.observed_dimensions = untouched
+        report.effective_dimensions = dict(untouched)
+        report.dimensions = dict(untouched)
         report.dimension_counts = _empty_dimension_counts()
         return report
 
@@ -309,6 +308,9 @@ def audit_paths(paths: list[Path], options: AuditOptions | None = None) -> Audit
     total_bytes = 0
     raw_findings: list[Finding] = []
     suppressed_findings: list[Finding] = []
+    assessed_scripture = False
+    assessed_sefaria = False
+    assessed_strongs = False
     for item in files:
         label = str(item)
         try:
@@ -363,12 +365,15 @@ def audit_paths(paths: list[Path], options: AuditOptions | None = None) -> Audit
                 profile=options.profile,
                 versification=options.versification,
             )
+            assessed_scripture = True
             produced.extend(compliance.findings)
             report.compliance.append(compliance)
         if options.sefaria and client is not None:
             produced.extend(check_sefaria(text, label, client))
+            assessed_sefaria = True
         if options.strongs and lexicon is not None:
             produced.extend(check_strongs(text, label, lexicon))
+            assessed_strongs = True
         file_active, file_suppressed = partition_suppressions(produced, text)
         file_active.extend(suppression_diagnostics(text, produced, label))
         if compliance is not None:
@@ -383,8 +388,17 @@ def audit_paths(paths: list[Path], options: AuditOptions | None = None) -> Audit
     _count_dimensions(raw_findings, "raw_findings_count", counts)
     _count_dimensions(suppressed_findings, "suppressed_findings_count", counts)
     _count_dimensions(report.findings, "active_findings_count", counts)
-    report.observed_dimensions = _compute_dimensions(raw_findings, options)
-    report.effective_dimensions = _compute_dimensions(report.findings, options)
+    def scored(findings: list[Finding]) -> dict[str, str]:
+        return derive_dimensions(
+            findings,
+            scripture=assessed_scripture,
+            sefaria=assessed_sefaria,
+            strongs=assessed_strongs,
+            offline=options.offline,
+        )
+
+    report.observed_dimensions = scored(raw_findings)
+    report.effective_dimensions = scored(report.findings)
     report.dimensions = dict(report.effective_dimensions)
     report.dimension_counts = counts
     report.suppressed_findings = suppressed_findings

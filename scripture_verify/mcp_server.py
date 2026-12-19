@@ -471,6 +471,21 @@ def _bounded_int(text: str) -> int:
     return int(text)
 
 
+def _no_duplicate_keys(pairs: list[tuple[str, object]]) -> dict:
+    obj: dict = {}
+    for key, value in pairs:
+        if key in obj:
+            raise ValueError(f"Duplicate JSON object key {key!r}.")
+        obj[key] = value
+    return obj
+
+
+def parse_mcp_message(line: str) -> object:
+    """Parse one JSON-RPC line, rejecting duplicate keys at every object."""
+
+    return json.loads(line, parse_int=_bounded_int, object_pairs_hook=_no_duplicate_keys)
+
+
 def main() -> int:
     """Run the stdio MCP JSON-RPC loop."""
     configure_utf8_stdio()
@@ -514,7 +529,7 @@ def main() -> int:
             )
             continue
         try:
-            msg = json.loads(line, parse_int=_bounded_int)
+            msg = parse_mcp_message(line)
         except (json.JSONDecodeError, ValueError, RecursionError, UnicodeError) as exc:
             write_stdout(
                 _dump_message({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": f"Parse error: {exc}"}})

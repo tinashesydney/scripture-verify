@@ -1,0 +1,51 @@
+{
+  "osf_version": "1.0",
+  "id": "cross-collection-ids",
+  "title": "Same id in two collections",
+  "language": "en",
+  "sources": [
+    {
+      "id": "nasb",
+      "label": "NASB 2020",
+      "type": "scripture",
+      "license": "Permission"
+    }
+  ],
+  "evidence": {
+    "verifier": "scripture-verify",
+    "verifier_version": "2.3.0",
+    "dimensions": {
+      "reference_exists": "pass",
+      "quotation_match": "not_checked",
+      "lexical_occurrence": "pass",
+      "permissions_status": "pass",
+      "source_availability": "offline_snapshot"
+    }
+  },
+  "rights": {
+    "scripture_translation": "NASB 2020",
+    "publisher_profile": "lockman-nasb",
+    "copyright_notice": "Scripture quotations taken from the NASB. Copyright by The Lockman Foundation.",
+    "license": "MIT"
+  },
+  "passages": [
+    {
+      "id": "gen-1-1",
+      "reference": "Genesis 1:1",
+      "book": "Genesis",
+      "text": "In the beginning."
+    }
+  ],
+  "word_studies": [],
+  "rabbinic_notes": [],
+  "ancient_parallels": [
+    {
+      "id": "gen-1-1",
+      "title": "A parallel",
+      "citation": "Gilgamesh XI",
+      "tradition": "Mesopotamian",
+      "summary": "A flood story."
+    }
+  ],
+  "content_hash": "sha256:b8e17d0db1b0f6431e82d642a5240e5e51e02858c2bffe6bfa7e30780e91e3b1"
+}

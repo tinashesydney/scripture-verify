@@ -323,7 +323,7 @@ def test_conformance_expected_matches_the_validator():
     listed = {item["path"] for item in cases}
     assert set(fixtures) <= listed
     vectors = json.loads((CONFORMANCE / "hash-vectors.json").read_text(encoding="utf-8"))["vectors"]
-    assert len(vectors) == 7
+    assert len(vectors) == 8
     for vector in vectors:
         assert f"hash-vectors.json#{vector['name']}" in listed
     for case in cases:

@@ -16,15 +16,9 @@ from scripture_verify.diagnostics import ADVISORY_WARNING_CODES, DIAGNOSTICS, ge
 from scripture_verify.jcs import JcsError, jcs_self_check
 from scripture_verify.models import WARNING, AuditReport, default_dimensions
 from scripture_verify.osf import (
-    OSF_MAX_BYTES,
-    OSF_MAX_DEPTH,
-    _bounded_json_int,
-    compute_content_hash,
+    _STRUCTURAL_EXIT_CODES,
+    hash_osf_file,
     load_osf_schema,
-    OsfJsonError,
-    loads_osf_json,
-    max_container_depth,
-    normalize_osf_text,
     validate_osf_file,
     verify_osf_file,
 )
@@ -41,11 +35,14 @@ from scripture_verify.textutil import configure_utf8_stdio, read_utf8_bounded, w
 from scripture_verify.version import __version__
 
 # Stable exit codes:
-# 0 = pass
-# 1 = errors found (in --strict, or when --fail-on reaches them)
+# 0 = pass, or osf hash printed a digest it can store
+# 1 = verification errors (in --strict, or when --fail-on reaches them)
 # 2 = warnings found (in --strict, excluding advisory SV504 unless --fail-on warning)
-# 3 = usage / missing path / invalid argument / OSF schema error
+# 3 = usage / missing path / invalid argument / OSF structural error (SV601–SV605)
 # 4 = network / source unavailable
+# --fail-on never does not turn a structural OSF error or a failed rewrite into success.
+# osf hash exits 3 for SV601 and SV603–SV605. A stale content_hash (SV602) is the
+# condition hash exists to repair, so that command exits 0 and prints the digest.
 EXIT_OK = 0
 EXIT_ERRORS = 1
 EXIT_WARNINGS = 2
@@ -222,7 +219,11 @@ def build_parser() -> ScriptureArgumentParser:
     )
     osf_hash = osf_sub.add_parser("hash", help="print or write the RFC 8785 content_hash")
     osf_hash.add_argument("path", type=Path, help="OSF v1 JSON file")
-    osf_hash.add_argument("--write", action="store_true", help="store the hash in the file's content_hash field")
+    osf_hash.add_argument(
+        "--write",
+        action="store_true",
+        help="store the hash in the file's content_hash field (never enabled by project config)",
+    )
 
     refs = sub.add_parser("refs", help="print scripture references as OSIS, USFM, or JSON")
     refs.add_argument("path", type=Path, help="file to scan")
@@ -256,12 +257,53 @@ def build_parser() -> ScriptureArgumentParser:
     return parser
 
 
+def _explicit_options(argv: list[str]) -> set[str]:
+    """Destinations the user set on the command line, before ``--``."""
+
+    found: set[str] = set()
+    for token in argv:
+        if token == "--":
+            break
+        if token in {"--strict", "--no-strict"} or token.startswith(("--strict=", "--no-strict=")):
+            found.add("strict")
+        elif token == "--fail-on" or token.startswith("--fail-on="):
+            found.add("fail_on")
+        elif token == "--output" or token.startswith("--output=") or token == "-o":
+            found.add("output")
+        elif token == "--write":
+            found.add("write")
+    return found
+
+
+def _config_for_argv(config: dict[str, object], argv: list[str]) -> dict[str, object]:
+    """Drop project defaults that would weaken an explicit command-line choice."""
+
+    chosen = dict(config)
+    explicit = _explicit_options(argv)
+    if "strict" in explicit and "fail_on" not in explicit:
+        chosen.pop("fail_on", None)
+    if "output" in explicit:
+        chosen.pop("output", None)
+    chosen.pop("write", None)
+    return chosen
+
+
 def _apply_config_defaults(parser: argparse.ArgumentParser, config: dict[str, object]) -> None:
-    """Set parser defaults from project config. Explicit CLI flags still win."""
+    """Set parser defaults from project config. Explicit CLI flags still win.
+
+    A default is applied only when it is one of that argument's choices, so
+    ``format = "sarif"`` does not become the default of ``refs --format``.
+    """
 
     def visit(node: argparse.ArgumentParser) -> None:
-        dests = {action.dest for action in node._actions}
-        chosen = {key: value for key, value in config.items() if key in dests}
+        chosen: dict[str, object] = {}
+        for action in node._actions:
+            if action.dest not in config:
+                continue
+            value = config[action.dest]
+            if action.choices is not None and value not in action.choices:
+                continue
+            chosen[action.dest] = value
         if chosen:
             node.set_defaults(**chosen)
         for action in node._actions:
@@ -596,49 +638,31 @@ def _cmd_osf_verify(args: argparse.Namespace) -> int:
         reports.append(verify_osf_file(path, offline=args.offline, lock=lock_entries))
     report = _combine(reports)
     _emit(report, args)
+    if _structural_osf_errors(report):
+        return EXIT_USAGE
     return _exit_for(report, strict=args.strict, fail_on=args.fail_on)
+
+
+def _structural_osf_errors(report: AuditReport) -> bool:
+    return any(
+        finding.severity == "error" and finding.code in _STRUCTURAL_EXIT_CODES for finding in report.findings
+    )
 
 
 def _cmd_osf_hash(args: argparse.Namespace) -> int:
     missing = _require_path(args.path)
     if missing is not None:
         return missing
-    try:
-        text = normalize_osf_text(read_utf8_bounded(args.path, OSF_MAX_BYTES))
-    except UnicodeError as exc:
-        print(f"Could not parse OSF JSON file {args.path}: {exc}", file=sys.stderr)
+    digest, report = hash_osf_file(args.path, write=bool(args.write))
+    if digest is None:
+        for finding in report.findings:
+            if finding.severity != "error":
+                continue
+            message = finding.message
+            if finding.code and not message.startswith(finding.code):
+                message = f"{finding.code}: {message}"
+            print(message, file=sys.stderr)
         return EXIT_USAGE
-    except (OSError, ValueError) as exc:
-        print(f"Could not parse OSF JSON file {args.path}: {exc}", file=sys.stderr)
-        return EXIT_USAGE
-    if max_container_depth(text) > OSF_MAX_DEPTH:
-        print(f"OSF document exceeds the nesting limit of {OSF_MAX_DEPTH}.", file=sys.stderr)
-        return EXIT_USAGE
-    try:
-        data = loads_osf_json(text)
-    except RecursionError as exc:
-        print(f"SV605: OSF JSON is too deep to validate: {exc}", file=sys.stderr)
-        return EXIT_ERRORS
-    except json.JSONDecodeError as exc:
-        print(f"Could not parse OSF JSON file {args.path}: {exc}", file=sys.stderr)
-        return EXIT_USAGE
-    except OsfJsonError as exc:
-        print(f"{exc.code}: {exc}", file=sys.stderr)
-        return EXIT_ERRORS if exc.code == "SV605" else EXIT_USAGE
-    except ValueError as exc:
-        print(f"SV605: {exc}", file=sys.stderr)
-        return EXIT_ERRORS
-    if not isinstance(data, dict):
-        print("OSF document root must be a JSON object.", file=sys.stderr)
-        return EXIT_USAGE
-    try:
-        digest = compute_content_hash(data)
-    except JcsError as exc:
-        print(f"SV605: {exc}", file=sys.stderr)
-        return EXIT_ERRORS
-    if args.write:
-        data["content_hash"] = digest
-        args.path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     write_stdout(digest + "\n")
     return EXIT_OK
 
@@ -798,8 +822,13 @@ def _cmd_profiles(args: argparse.Namespace) -> int:
 def main(argv: list[str] | None = None) -> int:
     configure_utf8_stdio()
     parser = build_parser()
-    _apply_config_defaults(parser, load_project_config())
     raw = list(sys.argv[1:] if argv is None else argv)
+    try:
+        config = load_project_config()
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
+        return EXIT_USAGE
+    _apply_config_defaults(parser, _config_for_argv(config, raw))
     args = parser.parse_args(_normalize_argv(raw))
     if args.command == "audit":
         return _cmd_audit(args)
