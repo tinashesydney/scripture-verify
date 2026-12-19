@@ -23,31 +23,38 @@
     },
     "id": {
       "type": "string",
-      "pattern": "^[a-z0-9][a-z0-9-]*$"
+      "pattern": "^[a-z0-9][a-z0-9-]*$",
+      "maxLength": 256
     },
     "title": {
       "type": "string",
-      "minLength": 1
+      "minLength": 1,
+      "maxLength": 65536
     },
     "subtitle": {
-      "type": "string"
+      "type": "string",
+      "maxLength": 65536
     },
     "series": {
-      "type": "string"
+      "type": "string",
+      "maxLength": 65536
     },
     "study_number": {
       "type": "integer",
       "minimum": 1
     },
     "edition": {
-      "type": "string"
+      "type": "string",
+      "maxLength": 65536
     },
     "language": {
       "type": "string",
-      "minLength": 2
+      "minLength": 2,
+      "maxLength": 65536
     },
     "summary": {
-      "type": "string"
+      "type": "string",
+      "maxLength": 65536
     },
     "sources": {
       "type": "array",
@@ -61,11 +68,13 @@
         "properties": {
           "id": {
             "type": "string",
-            "minLength": 1
+            "minLength": 1,
+            "maxLength": 256
           },
           "label": {
             "type": "string",
-            "minLength": 1
+            "minLength": 1,
+            "maxLength": 65536
           },
           "type": {
             "type": "string",
@@ -80,19 +89,26 @@
             ]
           },
           "edition": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 65536
           },
           "url": {
-            "type": "string"
+            "type": "string",
+            "pattern": "^[A-Za-z][A-Za-z0-9+.-]*:\\S+$",
+            "maxLength": 65536
           },
           "license": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 65536
           },
           "accessed_at": {
-            "type": "string"
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-]\\d{2}:\\d{2})$",
+            "maxLength": 64
           }
         }
-      }
+      },
+      "maxItems": 5000
     },
     "evidence": {
       "type": "object",
@@ -104,14 +120,18 @@
       "properties": {
         "verifier": {
           "type": "string",
-          "minLength": 1
+          "minLength": 1,
+          "maxLength": 65536
         },
         "verifier_version": {
           "type": "string",
-          "minLength": 1
+          "minLength": 1,
+          "maxLength": 65536
         },
         "verified_at": {
-          "type": "string"
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-]\\d{2}:\\d{2})$",
+          "maxLength": 64
         },
         "dimensions": {
           "type": "object",
@@ -198,23 +218,29 @@
       "properties": {
         "scripture_translation": {
           "type": "string",
-          "minLength": 1
+          "minLength": 1,
+          "maxLength": 65536
         },
         "publisher_profile": {
-          "type": "string"
+          "type": "string",
+          "maxLength": 65536
         },
         "copyright_notice": {
           "type": "string",
-          "minLength": 1
+          "minLength": 1,
+          "maxLength": 65536
         },
         "license": {
-          "type": "string"
+          "type": "string",
+          "maxLength": 65536
         },
         "provenance": {
-          "type": "string"
+          "type": "string",
+          "maxLength": 65536
         },
         "ai_use_notes": {
-          "type": "string"
+          "type": "string",
+          "maxLength": 65536
         }
       }
     },
@@ -230,26 +256,33 @@
         "properties": {
           "id": {
             "type": "string",
-            "minLength": 1
+            "minLength": 1,
+            "maxLength": 256
           },
           "number": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 65536
           },
           "title": {
             "type": "string",
-            "minLength": 1
+            "minLength": 1,
+            "maxLength": 65536
           },
           "summary": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 65536
           },
           "themes": {
             "type": "array",
             "items": {
-              "type": "string"
-            }
+              "type": "string",
+              "maxLength": 65536
+            },
+            "maxItems": 5000
           }
         }
-      }
+      },
+      "maxItems": 5000
     },
     "passages": {
       "type": "array",
@@ -265,64 +298,83 @@
         "properties": {
           "id": {
             "type": "string",
-            "minLength": 1
+            "minLength": 1,
+            "maxLength": 256
           },
           "topic_id": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 256
           },
           "reference": {
             "type": "string",
-            "minLength": 1
+            "minLength": 1,
+            "maxLength": 65536
           },
           "book": {
             "type": "string",
-            "minLength": 1
+            "minLength": 1,
+            "maxLength": 65536
           },
           "translation": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 65536
           },
           "title": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 65536
           },
           "lead": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 65536
           },
           "text": {
             "type": "string",
-            "minLength": 1
+            "minLength": 1,
+            "maxLength": 65536
           },
           "themes": {
             "type": "array",
             "items": {
-              "type": "string"
-            }
+              "type": "string",
+              "maxLength": 65536
+            },
+            "maxItems": 5000
           },
           "location_ids": {
             "type": "array",
             "items": {
-              "type": "string"
-            }
+              "type": "string",
+              "maxLength": 256
+            },
+            "maxItems": 5000
           },
           "word_bridge_ids": {
             "type": "array",
             "items": {
-              "type": "string"
-            }
+              "type": "string",
+              "maxLength": 256
+            },
+            "maxItems": 5000
           },
           "rabbinic_ids": {
             "type": "array",
             "items": {
-              "type": "string"
-            }
+              "type": "string",
+              "maxLength": 256
+            },
+            "maxItems": 5000
           },
           "parallel_ids": {
             "type": "array",
             "items": {
-              "type": "string"
-            }
+              "type": "string",
+              "maxLength": 256
+            },
+            "maxItems": 5000
           }
         }
-      }
+      },
+      "maxItems": 5000
     },
     "word_studies": {
       "type": "array",
@@ -337,14 +389,17 @@
         "properties": {
           "id": {
             "type": "string",
-            "minLength": 1
+            "minLength": 1,
+            "maxLength": 256
           },
           "title": {
             "type": "string",
-            "minLength": 1
+            "minLength": 1,
+            "maxLength": 65536
           },
           "summary": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 65536
           },
           "relationship_type": {
             "type": "string",
@@ -360,14 +415,18 @@
           "keywords": {
             "type": "array",
             "items": {
-              "type": "string"
-            }
+              "type": "string",
+              "maxLength": 65536
+            },
+            "maxItems": 5000
           },
           "passage_ids": {
             "type": "array",
             "items": {
-              "type": "string"
-            }
+              "type": "string",
+              "maxLength": 256
+            },
+            "maxItems": 5000
           },
           "steps": {
             "type": "array",
@@ -391,32 +450,41 @@
                   ]
                 },
                 "term": {
-                  "type": "string"
+                  "type": "string",
+                  "maxLength": 65536
                 },
                 "script": {
-                  "type": "string"
+                  "type": "string",
+                  "maxLength": 65536
                 },
                 "transliteration": {
-                  "type": "string"
+                  "type": "string",
+                  "maxLength": 65536
                 },
                 "strong": {
                   "type": "string",
-                  "pattern": "^[HG]\\d+$"
+                  "pattern": "^[HG]\\d+$",
+                  "maxLength": 65536
                 },
                 "gloss": {
-                  "type": "string"
+                  "type": "string",
+                  "maxLength": 65536
                 },
                 "references": {
                   "type": "array",
                   "items": {
-                    "type": "string"
-                  }
+                    "type": "string",
+                    "maxLength": 65536
+                  },
+                  "maxItems": 5000
                 }
               }
-            }
+            },
+            "maxItems": 5000
           }
         }
-      }
+      },
+      "maxItems": 5000
     },
     "rabbinic_notes": {
       "type": "array",
@@ -432,28 +500,36 @@
         "properties": {
           "id": {
             "type": "string",
-            "minLength": 1
+            "minLength": 1,
+            "maxLength": 256
           },
           "heading": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 65536
           },
           "citation": {
             "type": "string",
-            "minLength": 1
+            "minLength": 1,
+            "maxLength": 65536
           },
           "work": {
             "type": "string",
-            "minLength": 1
+            "minLength": 1,
+            "maxLength": 65536
           },
           "edition": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 65536
           },
           "summary": {
             "type": "string",
-            "minLength": 1
+            "minLength": 1,
+            "maxLength": 65536
           },
           "sefaria_url": {
-            "type": "string"
+            "type": "string",
+            "pattern": "^[A-Za-z][A-Za-z0-9+.-]*:\\S+$",
+            "maxLength": 65536
           },
           "links": {
             "type": "array",
@@ -465,28 +541,37 @@
               ],
               "properties": {
                 "label": {
-                  "type": "string"
+                  "type": "string",
+                  "maxLength": 65536
                 },
                 "url": {
-                  "type": "string"
+                  "type": "string",
+                  "pattern": "^[A-Za-z][A-Za-z0-9+.-]*:\\S+$",
+                  "maxLength": 65536
                 }
               }
-            }
+            },
+            "maxItems": 5000
           },
           "passage_ids": {
             "type": "array",
             "items": {
-              "type": "string"
-            }
+              "type": "string",
+              "maxLength": 256
+            },
+            "maxItems": 5000
           },
           "topic_ids": {
             "type": "array",
             "items": {
-              "type": "string"
-            }
+              "type": "string",
+              "maxLength": 256
+            },
+            "maxItems": 5000
           }
         }
-      }
+      },
+      "maxItems": 5000
     },
     "ancient_parallels": {
       "type": "array",
@@ -501,43 +586,57 @@
         ],
         "properties": {
           "id": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 256
           },
           "title": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 65536
           },
           "citation": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 65536
           },
           "tradition": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 65536
           },
           "date_label": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 65536
           },
           "summary": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 65536
           },
           "explanation": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 65536
           },
           "source_url": {
-            "type": "string"
+            "type": "string",
+            "pattern": "^[A-Za-z][A-Za-z0-9+.-]*:\\S+$",
+            "maxLength": 65536
           },
           "passage_ids": {
             "type": "array",
             "items": {
-              "type": "string"
-            }
+              "type": "string",
+              "maxLength": 256
+            },
+            "maxItems": 5000
           },
           "location_ids": {
             "type": "array",
             "items": {
-              "type": "string"
-            }
+              "type": "string",
+              "maxLength": 256
+            },
+            "maxItems": 5000
           }
         }
-      }
+      },
+      "maxItems": 5000
     },
     "locations": {
       "type": "array",
@@ -551,16 +650,20 @@
         ],
         "properties": {
           "id": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 256
           },
           "ancient_name": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 65536
           },
           "modern_name": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 65536
           },
           "country": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 65536
           },
           "latitude": {
             "type": [
@@ -578,29 +681,37 @@
             "type": "boolean"
           },
           "identification": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 65536
           },
           "role": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 65536
           },
           "passage_ids": {
             "type": "array",
             "items": {
-              "type": "string"
-            }
+              "type": "string",
+              "maxLength": 256
+            },
+            "maxItems": 5000
           }
         }
-      }
+      },
+      "maxItems": 5000
     },
     "bibliography": {
       "type": "array",
       "items": {
-        "type": "string"
-      }
+        "type": "string",
+        "maxLength": 65536
+      },
+      "maxItems": 5000
     },
     "content_hash": {
       "type": "string",
-      "pattern": "^sha256:[0-9a-f]{64}$"
+      "pattern": "^(sha256:)?[0-9a-f]{64}$",
+      "maxLength": 71
     }
   }
 }

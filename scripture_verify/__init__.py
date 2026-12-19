@@ -1,6 +1,6 @@
 """Verify scripture quotations, rabbinic citations, Strong's numbers, and OSF v1 studies.
 
-Version 2.4.0.
+Version 2.5.0.
 """
 
 from __future__ import annotations

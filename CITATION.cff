@@ -1,7 +1,7 @@
 cff-version: 1.2.0
 message: "If you use this software or the Open Study Format (OSF v1) in research or publishing, please cite it as below."
 title: "scripture-verify: Deterministic Linter for Scripture Citations, Publisher Rights & OSF v1"
-version: "2.4.0"
+version: "2.5.0"
 date-released: "2026-12-19"
 license: MIT
 authors:

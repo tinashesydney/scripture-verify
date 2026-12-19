@@ -27,7 +27,7 @@ class Finding:
     code: str = ""
 
     def to_dict(self) -> dict:
-        return {
+        payload = {
             "code": self.code,
             "verifier": self.verifier,
             "severity": self.severity,
@@ -39,6 +39,14 @@ class Finding:
             "url": self.url,
             "details": self.details,
         }
+        from scripture_verify.diagnostics import get_rule
+
+        rule = get_rule(self.code)
+        if rule is not None and rule.fix_hint:
+            payload["fix_hint"] = rule.fix_hint
+        if self.details.get("suppressed"):
+            payload["suppressed"] = True
+        return payload
 
     @property
     def location(self) -> str:
@@ -120,6 +128,10 @@ class AuditReport:
     dimensions: dict[str, str] = field(default_factory=default_dimensions)
     file_dimensions: list[dict] = field(default_factory=list)
     attested_dimensions: dict[str, str] | None = None
+    observed_dimensions: dict[str, str] | None = None
+    effective_dimensions: dict[str, str] | None = None
+    dimension_counts: dict[str, dict[str, int]] = field(default_factory=dict)
+    suppressed_findings: list[Finding] = field(default_factory=list)
 
     def count(self, severity: str) -> int:
         return sum(1 for finding in self.findings if finding.severity == severity)
@@ -137,10 +149,14 @@ class AuditReport:
         return self.count(INFO)
 
     def to_dict(self) -> dict:
+        observed = dict(self.observed_dimensions) if self.observed_dimensions is not None else dict(self.dimensions)
+        effective = dict(self.effective_dimensions) if self.effective_dimensions is not None else dict(self.dimensions)
         payload = {
             "version": __version__,
             "files": self.files,
             "dimensions": dict(self.dimensions),
+            "observed_dimensions": observed,
+            "effective_dimensions": effective,
             "summary": {
                 "errors": self.error_count,
                 "warnings": self.warning_count,
@@ -149,6 +165,17 @@ class AuditReport:
             "compliance": [item.to_dict() for item in self.compliance],
             "findings": [item.to_dict() for item in self.findings],
         }
+        if self.dimension_counts:
+            payload["dimension_counts"] = {
+                key: {
+                    "raw_findings_count": int(counts.get("raw_findings_count", 0)),
+                    "suppressed_findings_count": int(counts.get("suppressed_findings_count", 0)),
+                    "active_findings_count": int(counts.get("active_findings_count", 0)),
+                }
+                for key, counts in self.dimension_counts.items()
+            }
+        if self.suppressed_findings:
+            payload["suppressed_findings"] = [item.to_dict() for item in self.suppressed_findings]
         if self.attested_dimensions is not None:
             payload["attested_dimensions"] = dict(self.attested_dimensions)
         if self.file_dimensions:

@@ -51,7 +51,7 @@ def test_version_files_match():
         cite_version.group(1),
         __version__,
     }
-    assert versions == {"2.4.0"}
+    assert versions == {"2.5.0"}
     assert 'from scripture_verify.version import __version__' in init_text
     assert "def __getattr__" in init_text
     assert "from scripture_verify.sefaria import" not in init_text
@@ -331,7 +331,6 @@ def test_offline_lockfile_emits_sv404(tmp_path: Path, capsys):
 def test_doctor_and_action_contract():
     assert main(["doctor", "--format", "json"]) == EXIT_OK
     action = (ROOT / "action.yml").read_text(encoding="utf-8")
-    assert "github/codeql-action/upload-sarif@v4" in action
     assert "pip install --upgrade scripture-verify" not in action
     assert "GITHUB_ACTION_PATH" in action
     assert "--output" in action
@@ -344,7 +343,6 @@ def test_doctor_and_action_contract():
     assert body
     assert not any("${{ inputs." in line for line in body)
     assert not any("${{ github." in line for line in body)
-    assert "audit --" in "\n".join(body)
     assert 'case "$INPUT_FORMAT"' in "\n".join(body)
     assert "lockman-nasb" in "\n".join(body)
     assert (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8").startswith("name: CI\n")

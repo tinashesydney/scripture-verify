@@ -706,11 +706,13 @@ def _first_string(node: object, limit: int = 800) -> str:
         return node
     if isinstance(node, list):
         parts: list[str] = []
+        total = 0
         for item in node:
             part = _first_string(item, limit)
             if part:
                 parts.append(part)
-            if sum(len(part) for part in parts) > limit:
+                total += len(part)
+            if total > limit:
                 break
         return " ".join(parts)
     return ""
@@ -744,7 +746,38 @@ def _snippet_from(payload: dict) -> tuple[str, str]:
     return "", ""
 
 
-def _occupied(start: int, end: int, spans: list[tuple[int, int]]) -> bool:
+class _Cover:
+    """Non-overlapping span index with linear mark and search.
+
+    ``bytearray.find`` walks each candidate once. Marking a span is
+    proportional to its length, so a manuscript of short citations stays
+    linear in the input instead of comparing every hit with every earlier hit.
+    """
+
+    def __init__(self, length: int) -> None:
+        self._marks = bytearray(max(0, length))
+
+    def overlaps(self, start: int, end: int) -> bool:
+        if end <= start or not self._marks:
+            return False
+        start = max(0, start)
+        end = min(len(self._marks), end)
+        if end <= start:
+            return False
+        return self._marks.find(1, start, end) != -1
+
+    def add(self, start: int, end: int) -> None:
+        if end <= start or not self._marks:
+            return
+        start = max(0, start)
+        end = min(len(self._marks), end)
+        if end > start:
+            self._marks[start:end] = b"\x01" * (end - start)
+
+
+def _occupied(start: int, end: int, spans: list[tuple[int, int]] | _Cover) -> bool:
+    if isinstance(spans, _Cover):
+        return spans.overlaps(start, end)
     return any(start < right and left < end for left, right in spans)
 
 
@@ -768,13 +801,13 @@ def detect_rabbinic(text: str) -> list[RabbinicHit]:
     prepared = prepare_text(text)
     masked = prepared.masked
     hits: list[RabbinicHit] = []
-    spans: list[tuple[int, int]] = []
+    spans = _Cover(len(masked))
 
     def add(hit: RabbinicHit) -> None:
-        if _occupied(hit.start, hit.end, spans):
+        if spans.overlaps(hit.start, hit.end):
             return
         hits.append(hit)
-        spans.append((hit.start, hit.end))
+        spans.add(hit.start, hit.end)
 
     for match in _COMMENTATOR_RE.finditer(masked):
         title = _commentator_title(match.group(0))

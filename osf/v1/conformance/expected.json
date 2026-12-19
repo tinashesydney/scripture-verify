@@ -1,0 +1,467 @@
+{
+  "description": "Authoritative OSF v1 conformance results. Hash-vector cases are RFC 8785 serialization checks and are not OSF documents. large-1e16 stays a passing JCS vector while OSF fixtures that contain that integer fail SV605.",
+  "cases": [
+    {
+      "path": "invalid/bounds-id-plus.json",
+      "schema_valid": false,
+      "semantic_errors": [
+        "SV601"
+      ],
+      "json_pointers": [],
+      "canonical_sha256": "4c29c19b93073d5d56869ab6e11e15187f514d6d6413d5e06f81b28c3674412e",
+      "hash_status": "match",
+      "integrity_status": "schema",
+      "outcome": "fail"
+    },
+    {
+      "path": "invalid/bounds-items-plus.json",
+      "schema_valid": false,
+      "semantic_errors": [
+        "SV601"
+      ],
+      "json_pointers": [],
+      "canonical_sha256": "97eb01dbea2a6a8bcc7891abd5422762d5602c9173533d52367acfe05352aca3",
+      "hash_status": "match",
+      "integrity_status": "schema",
+      "outcome": "fail"
+    },
+    {
+      "path": "invalid/bounds-prose-plus.json",
+      "schema_valid": false,
+      "semantic_errors": [
+        "SV601"
+      ],
+      "json_pointers": [],
+      "canonical_sha256": "00f68de7951c3793ba14a8eea45b10e451eee04498e2cf931aedb51aae2c90d6",
+      "hash_status": "match",
+      "integrity_status": "schema",
+      "outcome": "fail"
+    },
+    {
+      "path": "invalid/bytes-5000001.json",
+      "schema_valid": true,
+      "semantic_errors": [
+        "SV601"
+      ],
+      "json_pointers": [],
+      "canonical_sha256": "4be8f79f51bc327288c1b832e717eb6c5672ec34b9372a220a8a2ffc2b7e9282",
+      "hash_status": "match",
+      "integrity_status": "size",
+      "outcome": "fail"
+    },
+    {
+      "path": "invalid/dangling-topic-id.json",
+      "schema_valid": true,
+      "semantic_errors": [
+        "SV603"
+      ],
+      "json_pointers": [
+        "/passages/0/topic_id"
+      ],
+      "canonical_sha256": "e77704d5d1d0fb5a9b48857ea267a435e429a20358784b451c55ad033ce75df8",
+      "hash_status": "match",
+      "integrity_status": "reference",
+      "outcome": "fail"
+    },
+    {
+      "path": "invalid/depth-33.json",
+      "schema_valid": true,
+      "semantic_errors": [
+        "SV605"
+      ],
+      "json_pointers": [],
+      "canonical_sha256": "d956aa8e27bfefb752f2b3da7b9bf0e6570dad568f209435c39181cf7d4d72e6",
+      "hash_status": "match",
+      "integrity_status": "depth",
+      "outcome": "fail"
+    },
+    {
+      "path": "invalid/duplicate-id.json",
+      "schema_valid": true,
+      "semantic_errors": [
+        "SV604",
+        "SV602"
+      ],
+      "json_pointers": [
+        "/passages/1"
+      ],
+      "canonical_sha256": "daf26e2936ccea77b8b41e14a6b1d0c0879feda534b20cd70c767b4fb64900f4",
+      "hash_status": "mismatch",
+      "integrity_status": "duplicate",
+      "outcome": "fail"
+    },
+    {
+      "path": "invalid/hebrew-nfd.json",
+      "schema_valid": true,
+      "semantic_errors": [],
+      "json_pointers": [
+        "/passages/0/text"
+      ],
+      "canonical_sha256": "39a4b7652ae0c6d2959578d8f9763acbf43fb5782f1c1f108955bf3ed337ecd5",
+      "hash_status": "match",
+      "integrity_status": "nfc",
+      "outcome": "warn"
+    },
+    {
+      "path": "invalid/legacy-hash.json",
+      "schema_valid": true,
+      "semantic_errors": [],
+      "json_pointers": [],
+      "canonical_sha256": "9c5380b690f295bc0df356f44ce8af331226e92f990f1a1d61c93419c7324949",
+      "hash_status": "legacy",
+      "integrity_status": "legacy-hash",
+      "outcome": "warn"
+    },
+    {
+      "path": "invalid/lone-surrogate.json",
+      "schema_valid": false,
+      "semantic_errors": [
+        "SV601",
+        "SV605"
+      ],
+      "json_pointers": [],
+      "canonical_sha256": null,
+      "hash_status": "nonportable",
+      "integrity_status": "nonportable",
+      "outcome": "fail"
+    },
+    {
+      "path": "invalid/missing-fields.json",
+      "schema_valid": false,
+      "semantic_errors": [
+        "SV601"
+      ],
+      "json_pointers": [],
+      "canonical_sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "hash_status": "absent",
+      "integrity_status": "schema",
+      "outcome": "fail"
+    },
+    {
+      "path": "invalid/nonportable-1e16-decimal.json",
+      "schema_valid": true,
+      "semantic_errors": [
+        "SV605"
+      ],
+      "json_pointers": [
+        "/counters/decimal",
+        "/counters/dotted"
+      ],
+      "canonical_sha256": null,
+      "hash_status": "nonportable",
+      "integrity_status": "nonportable",
+      "outcome": "fail"
+    },
+    {
+      "path": "invalid/nonportable-1e16.json",
+      "schema_valid": true,
+      "semantic_errors": [
+        "SV605"
+      ],
+      "json_pointers": [
+        "/counters/exponent"
+      ],
+      "canonical_sha256": "3c6ed5f05548c0fc01d33332c3ef32b11d528157655b112d8972ebc0c2f7b0b1",
+      "hash_status": "match",
+      "integrity_status": "nonportable",
+      "outcome": "fail"
+    },
+    {
+      "path": "invalid/nonportable-1e21.json",
+      "schema_valid": true,
+      "semantic_errors": [
+        "SV605"
+      ],
+      "json_pointers": [
+        "/counters/exponent"
+      ],
+      "canonical_sha256": "c073fcccb9d909fee058b02d835b95926738a85e5b26ab7e6132f882a0008db2",
+      "hash_status": "match",
+      "integrity_status": "nonportable",
+      "outcome": "fail"
+    },
+    {
+      "path": "invalid/nonportable-integer.json",
+      "schema_valid": false,
+      "semantic_errors": [
+        "SV601",
+        "SV605"
+      ],
+      "json_pointers": [
+        "/counters/too_big"
+      ],
+      "canonical_sha256": null,
+      "hash_status": "nonportable",
+      "integrity_status": "nonportable",
+      "outcome": "fail"
+    },
+    {
+      "path": "invalid/nonportable-neg-1e16.json",
+      "schema_valid": true,
+      "semantic_errors": [
+        "SV605"
+      ],
+      "json_pointers": [
+        "/counters/exponent"
+      ],
+      "canonical_sha256": "740f6bbfe1494c944163b41e6e7d69b1aad82305211145befdefdd999e0b92d7",
+      "hash_status": "match",
+      "integrity_status": "nonportable",
+      "outcome": "fail"
+    },
+    {
+      "path": "invalid/wrong-collection-location.json",
+      "schema_valid": true,
+      "semantic_errors": [
+        "SV603"
+      ],
+      "json_pointers": [
+        "/passages/0/location_ids/0"
+      ],
+      "canonical_sha256": "27b39ffcd7bbe4465ff5006b4577cac4b0050228dd75ecc631056f95c751b464",
+      "hash_status": "match",
+      "integrity_status": "reference",
+      "outcome": "fail"
+    },
+    {
+      "path": "invalid/wrong-collection-parallel.json",
+      "schema_valid": true,
+      "semantic_errors": [
+        "SV603"
+      ],
+      "json_pointers": [
+        "/passages/0/parallel_ids/0"
+      ],
+      "canonical_sha256": "7e4d79facf7bc626487db596d3ebb31ef0e7a706e34a15848bc6072dbdc81eb1",
+      "hash_status": "match",
+      "integrity_status": "reference",
+      "outcome": "fail"
+    },
+    {
+      "path": "invalid/wrong-collection-passage.json",
+      "schema_valid": true,
+      "semantic_errors": [
+        "SV603"
+      ],
+      "json_pointers": [
+        "/word_studies/0/passage_ids/0"
+      ],
+      "canonical_sha256": "e5298414ea3bc14e63405334ca5ee48d89caf02cbfb561a26ba6e8086ae1a282",
+      "hash_status": "match",
+      "integrity_status": "reference",
+      "outcome": "fail"
+    },
+    {
+      "path": "invalid/wrong-collection-rabbinic.json",
+      "schema_valid": true,
+      "semantic_errors": [
+        "SV603"
+      ],
+      "json_pointers": [
+        "/passages/0/rabbinic_ids/0"
+      ],
+      "canonical_sha256": "ae5e590df3f1567e49c0e4a9f41f8ab63140cfd55e11b9ac86b424c9ad4c3b7c",
+      "hash_status": "match",
+      "integrity_status": "reference",
+      "outcome": "fail"
+    },
+    {
+      "path": "invalid/wrong-collection-topic.json",
+      "schema_valid": true,
+      "semantic_errors": [
+        "SV603"
+      ],
+      "json_pointers": [
+        "/passages/0/topic_id"
+      ],
+      "canonical_sha256": "48532755cf14b6e5cd2f987232040ece2cd4764a8460b3a01ec59d24ff5d0cf2",
+      "hash_status": "match",
+      "integrity_status": "reference",
+      "outcome": "fail"
+    },
+    {
+      "path": "invalid/wrong-collection-word.json",
+      "schema_valid": true,
+      "semantic_errors": [
+        "SV603"
+      ],
+      "json_pointers": [
+        "/passages/0/word_bridge_ids/0"
+      ],
+      "canonical_sha256": "53e5a254242ea95f89be95ebb51604684003bd920fb2b8aef0a218c3cec57ff5",
+      "hash_status": "match",
+      "integrity_status": "reference",
+      "outcome": "fail"
+    },
+    {
+      "path": "valid/astral-keys.json",
+      "schema_valid": true,
+      "semantic_errors": [],
+      "json_pointers": [],
+      "canonical_sha256": "37fa466b7a2c183aa7103551383c369220d0242b35f44c5786ea53f48fddaa1e",
+      "hash_status": "match",
+      "integrity_status": "ok",
+      "outcome": "pass"
+    },
+    {
+      "path": "valid/bounds-id.json",
+      "schema_valid": true,
+      "semantic_errors": [],
+      "json_pointers": [],
+      "canonical_sha256": "4f192fd343e655daf3a98e1e75e90ca58059c0a5cd9da67e34afa3aca1bca95c",
+      "hash_status": "match",
+      "integrity_status": "ok",
+      "outcome": "pass"
+    },
+    {
+      "path": "valid/bounds-items.json",
+      "schema_valid": true,
+      "semantic_errors": [],
+      "json_pointers": [],
+      "canonical_sha256": "deac77602391abf9c2e27fbb278a89b9fa401eb9228ef5f98c79f2157968235e",
+      "hash_status": "match",
+      "integrity_status": "ok",
+      "outcome": "pass"
+    },
+    {
+      "path": "valid/bounds-prose.json",
+      "schema_valid": true,
+      "semantic_errors": [],
+      "json_pointers": [],
+      "canonical_sha256": "9a2ccbc313dccaed9520667588124a77bf69fc0e9400fd27c8667c200601decb",
+      "hash_status": "match",
+      "integrity_status": "ok",
+      "outcome": "pass"
+    },
+    {
+      "path": "valid/bytes-5000000.json",
+      "schema_valid": true,
+      "semantic_errors": [],
+      "json_pointers": [],
+      "canonical_sha256": "4be8f79f51bc327288c1b832e717eb6c5672ec34b9372a220a8a2ffc2b7e9282",
+      "hash_status": "match",
+      "integrity_status": "ok",
+      "outcome": "pass"
+    },
+    {
+      "path": "valid/depth-32.json",
+      "schema_valid": true,
+      "semantic_errors": [],
+      "json_pointers": [],
+      "canonical_sha256": "86460d9f6e062fdc5df16c52aa55343692f2356a3eeb3fb52c5ba105ed7e5f2d",
+      "hash_status": "match",
+      "integrity_status": "ok",
+      "outcome": "pass"
+    },
+    {
+      "path": "valid/hebrew-nfc.json",
+      "schema_valid": true,
+      "semantic_errors": [],
+      "json_pointers": [],
+      "canonical_sha256": "b2fcbc94f9c08d97f7028c0e1ea44d7c8fed50607c855b4ca5a4a5c5f7fc77d1",
+      "hash_status": "match",
+      "integrity_status": "ok",
+      "outcome": "pass"
+    },
+    {
+      "path": "valid/minimal.json",
+      "schema_valid": true,
+      "semantic_errors": [],
+      "json_pointers": [],
+      "canonical_sha256": "4be8f79f51bc327288c1b832e717eb6c5672ec34b9372a220a8a2ffc2b7e9282",
+      "hash_status": "match",
+      "integrity_status": "ok",
+      "outcome": "pass"
+    },
+    {
+      "path": "valid/no-topics.json",
+      "schema_valid": true,
+      "semantic_errors": [],
+      "json_pointers": [],
+      "canonical_sha256": "f162f206b2d9b27b83a8c39dc2e2bb05155664e78d0a06e197ad7f64ebbc5858",
+      "hash_status": "match",
+      "integrity_status": "ok",
+      "outcome": "pass"
+    },
+    {
+      "path": "valid/numeric-edges.json",
+      "schema_valid": true,
+      "semantic_errors": [],
+      "json_pointers": [],
+      "canonical_sha256": "5e5113dbc0c225925b38d9ea68ff3c676ee6056fcad079cd75bf41730d2bf6e9",
+      "hash_status": "match",
+      "integrity_status": "ok",
+      "outcome": "pass"
+    },
+    {
+      "path": "hash-vectors.json#float-32",
+      "schema_valid": false,
+      "semantic_errors": [],
+      "json_pointers": [],
+      "canonical_sha256": "8acabfd10d6f76d71fd047495ed80bfc6c414983d893baa8f64ddc0c6fd9d25b",
+      "hash_status": "jcs",
+      "integrity_status": "jcs",
+      "outcome": "pass"
+    },
+    {
+      "path": "hash-vectors.json#neg-zero",
+      "schema_valid": false,
+      "semantic_errors": [],
+      "json_pointers": [],
+      "canonical_sha256": "f3013f933b9fb80ab6d995e7ad9da36f683837ba1d81e950c943d40111eac2f0",
+      "hash_status": "jcs",
+      "integrity_status": "jcs",
+      "outcome": "pass"
+    },
+    {
+      "path": "hash-vectors.json#tiny-1e-7",
+      "schema_valid": false,
+      "semantic_errors": [],
+      "json_pointers": [],
+      "canonical_sha256": "747d6d23b64d1b2d579adb832b44de31c91c875bbef7a8e397f5d183a746b54b",
+      "hash_status": "jcs",
+      "integrity_status": "jcs",
+      "outcome": "pass"
+    },
+    {
+      "path": "hash-vectors.json#large-1e16",
+      "schema_valid": false,
+      "semantic_errors": [],
+      "json_pointers": [],
+      "canonical_sha256": "eeaabeef190f1cc3c67e3f9fb3c801baa5703ab64870a35f3f0d404117cc5c0b",
+      "hash_status": "jcs",
+      "integrity_status": "jcs",
+      "outcome": "pass"
+    },
+    {
+      "path": "hash-vectors.json#numeric-like-keys",
+      "schema_valid": false,
+      "semantic_errors": [],
+      "json_pointers": [],
+      "canonical_sha256": "cc0e4215ce9b47856142f2356851f02410d82609e64d037ee873afc483f703f6",
+      "hash_status": "jcs",
+      "integrity_status": "jcs",
+      "outcome": "pass"
+    },
+    {
+      "path": "hash-vectors.json#astral-keys",
+      "schema_valid": false,
+      "semantic_errors": [],
+      "json_pointers": [],
+      "canonical_sha256": "92a98ee3f7f8f30bd80c9d464a68ad47d46e0da2bc7da9c2b5a391e15fd1b4ff",
+      "hash_status": "jcs",
+      "integrity_status": "jcs",
+      "outcome": "pass"
+    },
+    {
+      "path": "hash-vectors.json#bundled-minimal-study",
+      "schema_valid": false,
+      "semantic_errors": [],
+      "json_pointers": [],
+      "canonical_sha256": "4be8f79f51bc327288c1b832e717eb6c5672ec34b9372a220a8a2ffc2b7e9282",
+      "hash_status": "jcs",
+      "integrity_status": "jcs",
+      "outcome": "pass"
+    }
+  ]
+}

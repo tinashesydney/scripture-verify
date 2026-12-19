@@ -17,23 +17,19 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from scripture_verify.audit import verification_dimensions
 from scripture_verify.compliance import check_compliance
-from scripture_verify.diagnostics import (
-    LEXICAL_ERROR_CODES,
-    PERMISSION_ERROR_CODES,
-    PERMISSION_WARNING_CODES,
-    REFERENCE_ERROR_CODES,
-)
-from scripture_verify.models import ERROR, WARNING
+from scripture_verify.models import ERROR
 from scripture_verify.osf import (
     OSF_MAX_BYTES,
     OSF_MAX_DEPTH,
-    dimensions_from_study,
+    describe_evidence,
     exceeds_depth,
     max_container_depth,
     validate_osf_data,
     validate_osf_file,
 )
+from scripture_verify.suppress import partition_suppressions
 from scripture_verify.profiles import PROFILES, get_profile
 from scripture_verify.sefaria import SefariaClient, check_sefaria
 from scripture_verify.strongs import check_strongs, load_lexicon
@@ -293,22 +289,19 @@ def handle_tool_call(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         client = SefariaClient(offline=offline)
         sef_findings = check_sefaria(text, "<mcp>", client)
         lex_findings = check_strongs(text, "<mcp>", load_lexicon())
-        all_findings = [*comp.findings, *sef_findings, *lex_findings]
-        ref_errors = any(f.severity == ERROR and f.code in REFERENCE_ERROR_CODES for f in all_findings)
-        lex_errors = any(f.severity == ERROR and f.code in LEXICAL_ERROR_CODES for f in all_findings)
-        perm_errors = any(f.severity == ERROR and f.code in PERMISSION_ERROR_CODES for f in all_findings)
-        perm_warns = any(f.severity == WARNING and f.code in PERMISSION_WARNING_CODES for f in all_findings)
-        unavail = any(f.code == "SV403" for f in all_findings)
+        raw_findings = [*comp.findings, *sef_findings, *lex_findings]
+        active, suppressed = partition_suppressions(raw_findings, text)
+        active_ids = {id(finding) for finding in active}
+        comp.findings = [finding for finding in comp.findings if id(finding) in active_ids]
+        observed = verification_dimensions(raw_findings, scripture=True, sefaria=True, strongs=True, offline=offline)
+        effective = verification_dimensions(active, scripture=True, sefaria=True, strongs=True, offline=offline)
         return {
-            "dimensions": {
-                "reference_exists": "fail" if ref_errors else "pass",
-                "quotation_match": "not_checked",
-                "lexical_occurrence": "fail" if lex_errors else "pass",
-                "permissions_status": "fail" if perm_errors else ("warn" if perm_warns else "pass"),
-                "source_availability": "unavailable" if unavail else ("offline_snapshot" if offline else "available"),
-            },
+            "dimensions": effective,
+            "observed_dimensions": observed,
+            "effective_dimensions": effective,
             "compliance": comp.to_dict(),
-            "findings": [f.to_dict() for f in all_findings],
+            "findings": [finding.to_dict() for finding in active],
+            "suppressed_findings": [finding.to_dict() for finding in suppressed],
         }
 
     if name == "check_publisher_compliance":
@@ -338,8 +331,7 @@ def handle_tool_call(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
             study = arguments["study"]
             _study_within_budget(study)
             findings = validate_osf_data(study, path="<mcp>", verify_hash=verify_hash)
-            claimed = study.get("evidence", {}).get("dimensions") if isinstance(study, dict) else None
-            attested = dimensions_from_study(study) if isinstance(claimed, dict) else None
+            attested, _evidence_findings = describe_evidence(study, "<mcp>")
             return _osf_report(findings, attested)
         osf_path = resolve_osf_path(str(arguments["path"]))
         try:

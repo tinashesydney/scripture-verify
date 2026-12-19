@@ -10,8 +10,9 @@ from pathlib import Path
 
 from scripture_verify.audit import MAX_BYTES, AuditOptions, audit_path, audit_paths
 from scripture_verify.cache import ResultCache
+from scripture_verify.config import load_project_config
 from scripture_verify.canon import BOOKS, USFM_CODE
-from scripture_verify.diagnostics import ADVISORY_WARNING_CODES, DIAGNOSTICS
+from scripture_verify.diagnostics import ADVISORY_WARNING_CODES, DIAGNOSTICS, get_rule
 from scripture_verify.jcs import JcsError, jcs_self_check
 from scripture_verify.models import WARNING, AuditReport, default_dimensions
 from scripture_verify.osf import (
@@ -74,7 +75,8 @@ def build_parser() -> ScriptureArgumentParser:
     )
     shared.add_argument(
         "--strict",
-        action="store_true",
+        action=argparse.BooleanOptionalAction,
+        default=False,
         help=(
             "exit 1 on errors, 2 on warnings other than advisory SV504, "
             "or 4 when external sources are unavailable"
@@ -130,7 +132,12 @@ def build_parser() -> ScriptureArgumentParser:
         help="report an error when no copyright or permission notice is present",
     )
     network = argparse.ArgumentParser(add_help=False)
-    network.add_argument("--offline", action="store_true", help="use cache and bundled snapshot only; do not call Sefaria")
+    network.add_argument(
+        "--offline",
+        action=argparse.BooleanOptionalAction,
+        default=False,
+        help="use cache and bundled snapshot only; do not call Sefaria",
+    )
     network.add_argument(
         "--cache",
         type=Path,
@@ -225,7 +232,27 @@ def build_parser() -> ScriptureArgumentParser:
 
     profiles_cmd = sub.add_parser("profiles", help="list dated publisher quotation profiles")
     profiles_cmd.add_argument("--format", choices=("text", "json"), default="text")
+
+    explain = sub.add_parser("explain", help="print one diagnostic code, including its fix hint")
+    explain.add_argument("code", help="diagnostic code, for example SV101")
+    explain.add_argument("--format", choices=("text", "json"), default="text")
     return parser
+
+
+def _apply_config_defaults(parser: argparse.ArgumentParser, config: dict[str, object]) -> None:
+    """Set parser defaults from project config. Explicit CLI flags still win."""
+
+    def visit(node: argparse.ArgumentParser) -> None:
+        dests = {action.dest for action in node._actions}
+        chosen = {key: value for key, value in config.items() if key in dests}
+        if chosen:
+            node.set_defaults(**chosen)
+        for action in node._actions:
+            if isinstance(action, argparse._SubParsersAction):
+                for child in action.choices.values():
+                    visit(child)
+
+    visit(parser)
 
 
 def _normalize_argv(argv: list[str]) -> list[str]:
@@ -638,7 +665,7 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
         add("rfc8785", True, "32.0, -0.0, 1e-7, and 1e16 match")
     except JcsError as exc:
         add("rfc8785", False, str(exc))
-    needed = {"SV504", "SV404", "SV603", "SV604", "SV605", "SV606"}
+    needed = {"SV504", "SV404", "SV603", "SV604", "SV605", "SV606", "SV607"}
     add("diagnostics", needed <= set(DIAGNOSTICS), " ".join(sorted(needed)))
     ok = all(item["ok"] for item in checks)
     if args.format == "json":
@@ -659,6 +686,37 @@ def _cmd_mcp(args: argparse.Namespace) -> int:
     set_allow_dirs(list(args.allow_dir) if args.allow_dir else [Path.cwd()])
     set_allow_network(bool(args.allow_network))
     return mcp_main()
+
+
+def _cmd_explain(args: argparse.Namespace) -> int:
+    code = str(args.code).strip().upper()
+    rule = get_rule(code)
+    if rule is None:
+        print(f"Unknown diagnostic code: {args.code}", file=sys.stderr)
+        return EXIT_WARNINGS
+    payload = {
+        "code": rule.code,
+        "name": rule.name,
+        "level": rule.default_level,
+        "category": rule.category,
+        "short_description": rule.short_description,
+        "full_description": rule.full_description,
+        "help": rule.help_text,
+        "fix_hint": rule.fix_hint,
+    }
+    if args.format == "json":
+        write_stdout(json.dumps(payload, indent=2, ensure_ascii=False) + "\n")
+        return EXIT_OK
+    print(f"{rule.code} {rule.name}")
+    print(f"Level: {rule.default_level}")
+    print(f"Category: {rule.category}")
+    print(rule.short_description)
+    if rule.full_description:
+        print(rule.full_description)
+    if rule.help_text:
+        print(rule.help_text)
+    print(f"Fix: {rule.fix_hint}")
+    return EXIT_OK
 
 
 def _cmd_profiles(args: argparse.Namespace) -> int:
@@ -685,6 +743,7 @@ def _cmd_profiles(args: argparse.Namespace) -> int:
 def main(argv: list[str] | None = None) -> int:
     configure_utf8_stdio()
     parser = build_parser()
+    _apply_config_defaults(parser, load_project_config())
     raw = list(sys.argv[1:] if argv is None else argv)
     args = parser.parse_args(_normalize_argv(raw))
     if args.command == "audit":
@@ -703,6 +762,8 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_mcp(args)
     if args.command == "profiles":
         return _cmd_profiles(args)
+    if args.command == "explain":
+        return _cmd_explain(args)
     parser.error(f"unknown command {args.command}")
     return EXIT_USAGE
 

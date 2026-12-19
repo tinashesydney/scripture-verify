@@ -55,7 +55,31 @@ def _rule_texts(rule: DiagnosticRule) -> tuple[str, str]:
         f"{rule.code} ({rule.name}) is reported at {rule.default_level} "
         f"in the {rule.category} category. {rule.short_description}"
     )
+    if rule.fix_hint:
+        help_text = f"{help_text} Fix: {rule.fix_hint}"
     return full, help_text
+
+
+def _dimension_properties(report: AuditReport) -> dict:
+    observed = report.observed_dimensions if report.observed_dimensions is not None else report.dimensions
+    effective = report.effective_dimensions if report.effective_dimensions is not None else report.dimensions
+    properties: dict = {
+        "dimensions": dict(report.dimensions),
+        "observed_dimensions": dict(observed),
+        "effective_dimensions": dict(effective),
+    }
+    if report.dimension_counts:
+        properties["dimension_counts"] = {
+            key: {
+                "raw_findings_count": int(value.get("raw_findings_count", 0)),
+                "suppressed_findings_count": int(value.get("suppressed_findings_count", 0)),
+                "active_findings_count": int(value.get("active_findings_count", 0)),
+            }
+            for key, value in report.dimension_counts.items()
+        }
+    if report.attested_dimensions:
+        properties["attested_dimensions"] = dict(report.attested_dimensions)
+    return properties
 
 
 def _percent_encode_uri(path: str) -> str:
@@ -141,6 +165,68 @@ def render_sarif(report: AuditReport, *, verbose: bool = False) -> str:
                     }
                 }
             ]
+        rule = DIAGNOSTICS.get(finding.code)
+        if rule is not None and rule.fix_hint:
+            result["properties"] = {"fix_hint": rule.fix_hint}
+        results.append(result)
+    for finding in report.suppressed_findings:
+        if not verbose and finding.severity == INFO:
+            continue
+        suppression = finding.details.get("suppression") if isinstance(finding.details, dict) else None
+        if not isinstance(suppression, dict):
+            suppression = {"kind": "inSource", "status": "accepted", "justification": finding.code}
+        rule_id = finding.code or "SV701"
+        normalized = _normalized_ref(finding)
+        key = (rule_id, normalized)
+        seen[key] = seen.get(key, 0) + 1
+        occurrence = seen[key]
+        fingerprint = hashlib.sha256(
+            f"{rule_id}\n{normalized}\n{occurrence}\nsuppressed".encode("utf-8")
+        ).hexdigest()
+        result = {
+            "ruleId": rule_id,
+            "level": _SARIF_LEVEL.get(finding.severity, "note"),
+            "message": {"text": _utf8_safe(finding.message)},
+            "partialFingerprints": {"scriptureVerify/v1": fingerprint},
+            "suppressions": [
+                {
+                    "kind": suppression.get("kind", "inSource"),
+                    "status": suppression.get("status", "accepted"),
+                    "justification": _utf8_safe(str(suppression.get("justification", ""))),
+                }
+            ],
+        }
+        if finding.path:
+            comment_line = suppression.get("line")
+            start = comment_line if isinstance(comment_line, int) and comment_line >= 1 else (
+                finding.line if finding.line and finding.line >= 1 else 1
+            )
+            result["suppressions"][0]["location"] = {
+                "physicalLocation": {
+                    "artifactLocation": {
+                        "uri": _repository_uri(finding.path),
+                        "uriBaseId": "%SRCROOT%",
+                    },
+                    "region": {"startLine": start},
+                }
+            }
+            region = {"startLine": finding.line if finding.line and finding.line >= 1 else 1}
+            if finding.column and finding.column >= 1:
+                region["startColumn"] = finding.column
+            result["locations"] = [
+                {
+                    "physicalLocation": {
+                        "artifactLocation": {
+                            "uri": _repository_uri(finding.path),
+                            "uriBaseId": "%SRCROOT%",
+                        },
+                        "region": region,
+                    }
+                }
+            ]
+        rule = DIAGNOSTICS.get(finding.code)
+        if rule is not None and rule.fix_hint:
+            result["properties"] = {"fix_hint": rule.fix_hint}
         results.append(result)
 
     sarif = {
@@ -163,14 +249,7 @@ def render_sarif(report: AuditReport, *, verbose: bool = False) -> str:
                     }
                 },
                 "results": results,
-                "properties": {
-                    "dimensions": dict(report.dimensions),
-                    **(
-                        {"attested_dimensions": dict(report.attested_dimensions)}
-                        if report.attested_dimensions
-                        else {}
-                    ),
-                },
+                "properties": _dimension_properties(report),
             }
         ],
     }
@@ -202,8 +281,31 @@ def render_markdown(report: AuditReport, *, verbose: bool = False) -> str:
             "- Dimensions: "
             + ", ".join(f"{k}={v}" for k, v in report.dimensions.items())
         ),
+        (
+            "- Observed dimensions: "
+            + ", ".join(
+                f"{key}={value}"
+                for key, value in (report.observed_dimensions or report.dimensions).items()
+            )
+        ),
+        (
+            "- Effective dimensions: "
+            + ", ".join(
+                f"{key}={value}"
+                for key, value in (report.effective_dimensions or report.dimensions).items()
+            )
+        ),
         "",
     ]
+    if report.dimension_counts:
+        lines.append("- Suppression counts:")
+        for key, counts in report.dimension_counts.items():
+            lines.append(
+                f"  - {key}: raw={counts.get('raw_findings_count', 0)}, "
+                f"suppressed={counts.get('suppressed_findings_count', 0)}, "
+                f"active={counts.get('active_findings_count', 0)}"
+            )
+        lines.append("")
     for item in report.compliance:
         notice = "present" if item.copyright_notice else "not detected"
         profile_txt = f" ({item.profile['id']})" if item.profile else ""
@@ -233,16 +335,28 @@ def render_markdown(report: AuditReport, *, verbose: bool = False) -> str:
             [
                 "## Findings",
                 "",
-                "| Code | Severity | Check | Location | Detail |",
-                "| --- | --- | --- | --- | --- |",
+                "| Code | Severity | Check | Location | Detail | Fix |",
+                "| --- | --- | --- | --- | --- | --- |",
             ]
         )
         for finding in rows:
             detail = _markdown_cell(finding.message)
             location = _markdown_cell(finding.location)
+            rule = DIAGNOSTICS.get(finding.code)
+            fix = _markdown_cell(rule.fix_hint if rule is not None else "")
             lines.append(
                 f"| {_markdown_cell(finding.code or '-')} | {_markdown_cell(finding.severity)} | "
-                f"{_markdown_cell(finding.verifier)} | {location} | {detail} |"
+                f"{_markdown_cell(finding.verifier)} | {location} | {detail} | {fix} |"
+            )
+        lines.append("")
+    if report.suppressed_findings:
+        lines.extend(["## Suppressed findings", ""])
+        for finding in report.suppressed_findings:
+            suppression = finding.details.get("suppression", {})
+            justification = suppression.get("justification", "") if isinstance(suppression, dict) else ""
+            lines.append(
+                f"- `{_markdown_cell(finding.code)}` at {_markdown_cell(finding.location)} "
+                f"suppressed in source: {_markdown_cell(str(justification))}"
             )
         lines.append("")
     else:
@@ -292,20 +406,31 @@ def render_text(report: AuditReport, *, verbose: bool = False, console: Console 
         table.add_column("Check", no_wrap=True)
         table.add_column("Location")
         table.add_column("Detail")
+        table.add_column("Fix")
         for finding in rows:
             style = _SEVERITY_STYLE.get(finding.severity, "")
+            rule = DIAGNOSTICS.get(finding.code)
             table.add_row(
                 escape_markup(_utf8_safe(finding.code or "-")),
                 Text(escape_markup(_utf8_safe(finding.severity)), style=style),
                 escape_markup(_utf8_safe(finding.verifier)),
                 escape_markup(_utf8_safe(finding.location)),
                 Text(escape_markup(_utf8_safe(finding.message))),
+                Text(escape_markup(_utf8_safe(rule.fix_hint if rule is not None else ""))),
             )
         console.print(table)
+    if report.suppressed_findings:
+        console.print(f"{len(report.suppressed_findings)} suppressed in source.")
     else:
         console.print("No errors or warnings.")
+    observed = report.observed_dimensions or report.dimensions
+    effective = report.effective_dimensions or report.dimensions
     console.print(
-        "Dimensions: " + ", ".join(f"{key}={value}" for key, value in report.dimensions.items()),
+        "Observed dimensions: " + ", ".join(f"{key}={value}" for key, value in observed.items()),
+        soft_wrap=True,
+    )
+    console.print(
+        "Effective dimensions: " + ", ".join(f"{key}={value}" for key, value in effective.items()),
         soft_wrap=True,
     )
     console.print(

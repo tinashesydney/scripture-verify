@@ -1,0 +1,42 @@
+{
+  "osf_version": "1.0",
+  "id": "conformance-hebrew-nfc",
+  "title": "Hebrew NFC",
+  "language": "en",
+  "sources": [
+    {
+      "id": "nasb",
+      "label": "NASB 2020",
+      "type": "scripture",
+      "license": "Permission"
+    }
+  ],
+  "evidence": {
+    "verifier": "scripture-verify",
+    "verifier_version": "2.5.0",
+    "dimensions": {
+      "reference_exists": "pass",
+      "quotation_match": "not_checked",
+      "lexical_occurrence": "pass",
+      "permissions_status": "pass",
+      "source_availability": "offline_snapshot"
+    }
+  },
+  "rights": {
+    "scripture_translation": "NASB 2020",
+    "publisher_profile": "lockman-nasb",
+    "copyright_notice": "Scripture quotations taken from the NASB. Copyright by The Lockman Foundation.",
+    "license": "MIT"
+  },
+  "passages": [
+    {
+      "id": "gen-1-1",
+      "reference": "Genesis 1:1",
+      "book": "Genesis",
+      "text": "בְּרֵאשִית"
+    }
+  ],
+  "word_studies": [],
+  "rabbinic_notes": [],
+  "content_hash": "sha256:b2fcbc94f9c08d97f7028c0e1ea44d7c8fed50607c855b4ca5a4a5c5f7fc77d1"
+}
