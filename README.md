@@ -17,6 +17,15 @@
 | **[open-bible-magazine-builder](https://github.com/tinashesydney/open-bible-magazine-builder)** | Compiles Markdown study books to magazine-style A4 PDFs, checks compliance via `scripture-verify`, and exports OSF v1 JSON |
 | **[covenant-explorer](https://github.com/tinashesydney/covenant-explorer)** | Interactive web workspace that loads any OSF v1 JSON study (built-in, `?study=<https-url>`, or drag-and-drop) |
 
+## What's New in v2.4.0
+
+- **Order-independent OSF batches.** `osf validate` reduces each dimension on its own (`fail > warn > not_checked > pass`, and `unavailable > not_checked > offline_snapshot > available` for source availability). JSON keeps each file's dimensions. Exit codes and `--fail-on` keep their existing precedence.
+- **Typed OSF references.** `SV603` checks `topic_id` / `topic_ids`, `passage_ids`, `word_bridge_ids`, `rabbinic_ids`, `parallel_ids`, and `location_ids` against their own collections and reports a JSON Pointer. Duplicate ids remain `SV604`.
+- **Sefaria and cache hardening.** HTTP 408, 429, and 5xx are `unavailable` and are not cached. `not_found` is cached only for a definitive response. Redirects stay on HTTPS Sefaria hosts, at most three hops, with TLS 1.2+. Response bodies are capped at 2 MiB and 10 seconds. Cache writes are atomic and entries are validated on read.
+- **One MCP contract.** Declared input schemas are validated before dispatch. `validate_osf_study` takes exactly one of `study` or `path`, applies the 5,000,000 byte and nesting limits to both, and returns the same report shape, including `dimensions`. Plain-text arguments are capped at 2,000,000 characters with a JSON-RPC error.
+- **Unicode quotation accounting.** Word counts follow a UAX #29-style iterator (letters, combining marks, numbers, internal apostrophes, and Hebrew points) for both the quoted share and the manuscript total. Citation association stays at 120 characters and still stops at a blank line.
+- **SARIF and the GitHub Action.** Runs set `columnKind` to `unicodeCodePoints` and percent-encode URI path segments. The action passes `--` before the path and rejects values outside the documented enums.
+
 ## What's New in v2.3.0
 
 - **`SV504` is an advisory warning again.** Selecting `crossway-esv-2025` or `biblica-niv` (any profile with `ai_requires_license`) emits `SV504`. `--strict` still exits 0 when that advisory is the only warning. `--fail-on warning` fails on it; `--fail-on error` ignores warnings; `--fail-on never` exits 0.

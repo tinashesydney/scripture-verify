@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from functools import lru_cache
 
 from scripture_verify.canon import ALIAS_INDEX, BY_NAME, Book, alias_patterns, normalize_alias
 from scripture_verify.models import ERROR, INFO, WARNING, Finding
@@ -13,7 +14,7 @@ from scripture_verify.versification import (
     check_mt_versification,
     scheme_chapter_count,
 )
-from scripture_verify.textutil import column_number, line_number, mask_unsearchable
+from scripture_verify.textutil import prepare_text
 
 _DASH = r"[\-\u2010-\u2015\u2212]"
 _VERSE_MARK = re.compile(
@@ -471,6 +472,23 @@ def _orphan_book_number(text: str, match: re.Match[str]) -> bool:
     return numbered.name != current.name
 
 
+def _display_raw(fragment: str) -> str:
+    """Citation text safe to embed in a report.
+
+    The slice comes from the masked manuscript. Newlines, backticks, and C0/C1
+    controls collapse to spaces so a fenced sample cannot inject a command.
+    """
+
+    chars: list[str] = []
+    for char in fragment:
+        code = ord(char)
+        if char in "`\n\r\t" or code < 0x20 or 0x7F <= code <= 0x9F:
+            chars.append(" ")
+        else:
+            chars.append(char)
+    return re.sub(r" {2,}", " ", "".join(chars)).strip()
+
+
 def _reference_from_match(
     text: str,
     match: re.Match[str],
@@ -500,20 +518,21 @@ def _reference_from_match(
         VerseSpan(start_chapter, start_verse, end_chapter, end_verse)
         for start_chapter, start_verse, end_chapter, end_verse in spans_raw
     )
-    raw = raw_source[match.start() : end].strip()
+    raw = _display_raw(text[match.start() : end])
+    line, column = prepare_text(raw_source).line_column(match.start())
     return ScriptureRef(
         raw=raw,
         book=book.name,
         start=match.start(),
         end=end,
-        line=line_number(raw_source, match.start()),
+        line=line,
         spans=spans,
         explicit_verses=explicit,
         chapter_range=chapter_range,
         open_ended=open_ended or warning_note,
         problems=hard,
         versification=resolved,
-        column=column_number(raw_source, match.start()),
+        column=column,
     )
 
 
@@ -525,7 +544,7 @@ def find_scripture_refs(
     """Return scripture citations in ``text``, in reading order."""
 
     mode = Versification.parse(versification)
-    masked = mask_unsearchable(text)
+    masked = prepare_text(text).masked
     refs: list[ScriptureRef] = []
     cursor = 0
     for match in BOOK_RE.finditer(masked):
@@ -553,7 +572,7 @@ def parse_ref_at(
     lines such as ``Rashi on Genesis 1:1`` can hand the parser the word ``on``.
     """
 
-    masked = mask_unsearchable(text)
+    masked = prepare_text(text).masked
     pos = index
     while pos < len(masked) and masked[pos] in " \t\r\n,":
         pos += 1
@@ -571,6 +590,31 @@ def parse_ref_at(
     )
 
 
+@lru_cache(maxsize=4096)
+def _cached_verse_keys(
+    book_name: str,
+    versification: str,
+    spans: tuple[VerseSpan, ...],
+) -> tuple[tuple[str, int, int], ...]:
+    """Expand one citation. Repeated verses in a long manuscript hit this cache."""
+
+    book = BY_NAME[book_name]
+    scheme = Versification.parse(versification)
+    if scheme == Versification.AUTO:
+        scheme = Versification.ENGLISH
+    keys: list[tuple[str, int, int]] = []
+    for span in spans:
+        for chapter in range(span.start_chapter, span.end_chapter + 1):
+            length = chapter_verse_count(book.name, chapter, book.chapter_length(chapter), scheme)
+            if not length:
+                return tuple(keys)
+            start_verse = span.start_verse if chapter == span.start_chapter else 1
+            end_verse = span.end_verse if chapter == span.end_chapter else length
+            for verse in range(start_verse, end_verse + 1):
+                keys.append((book_name, chapter, verse))
+    return tuple(keys)
+
+
 def iter_verse_keys(ref: ScriptureRef):
     """Yield ``(book, chapter, verse)`` for a valid reference.
 
@@ -580,25 +624,13 @@ def iter_verse_keys(ref: ScriptureRef):
 
     if ref.problems:
         return
-    book = BY_NAME[ref.book]
-    scheme = Versification.parse(ref.versification)
-    if scheme == Versification.AUTO:
-        scheme = Versification.ENGLISH
-    for span in ref.spans:
-        for chapter in range(span.start_chapter, span.end_chapter + 1):
-            length = chapter_verse_count(book.name, chapter, book.chapter_length(chapter), scheme)
-            if not length:
-                return
-            start_verse = span.start_verse if chapter == span.start_chapter else 1
-            end_verse = span.end_verse if chapter == span.end_chapter else length
-            for verse in range(start_verse, end_verse + 1):
-                yield (ref.book, chapter, verse)
+    yield from _cached_verse_keys(ref.book, ref.versification, ref.spans)
 
 
 def occurrence_count(ref: ScriptureRef) -> int:
     if ref.problems:
         return 0
-    return sum(1 for _ in iter_verse_keys(ref))
+    return len(_cached_verse_keys(ref.book, ref.versification, ref.spans))
 
 
 def scripture_findings(refs: list[ScriptureRef], path: str) -> list[Finding]:

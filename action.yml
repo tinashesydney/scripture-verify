@@ -58,9 +58,30 @@ runs:
         INPUT_OFFLINE: ${{ inputs.offline }}
         INPUT_FORMAT: ${{ inputs.format }}
         INPUT_SARIF_FILE: ${{ inputs.sarif-file }}
+        INPUT_UPLOAD_SARIF: ${{ inputs.upload-sarif }}
       run: |
         set -euo pipefail
-        ARGS=("audit" "$INPUT_PATH" "--format" "$INPUT_FORMAT")
+        case "$INPUT_FORMAT" in
+          text|json|markdown|sarif) ;;
+          *) echo "invalid format: $INPUT_FORMAT" >&2; exit 1 ;;
+        esac
+        case "$INPUT_STRICT" in
+          true|false) ;;
+          *) echo "invalid strict: $INPUT_STRICT" >&2; exit 1 ;;
+        esac
+        case "$INPUT_OFFLINE" in
+          true|false) ;;
+          *) echo "invalid offline: $INPUT_OFFLINE" >&2; exit 1 ;;
+        esac
+        case "$INPUT_UPLOAD_SARIF" in
+          true|false) ;;
+          *) echo "invalid upload-sarif: $INPUT_UPLOAD_SARIF" >&2; exit 1 ;;
+        esac
+        case "$INPUT_PROFILE" in
+          ""|lockman-nasb|crossway-esv-2025|biblica-niv|tyndale-nlt|thomas-nelson-nkjv) ;;
+          *) echo "invalid profile: $INPUT_PROFILE" >&2; exit 1 ;;
+        esac
+        ARGS=(audit -- "$INPUT_PATH" --format "$INPUT_FORMAT" --no-cache)
         if [ -n "$INPUT_PROFILE" ]; then
           ARGS+=("--profile" "$INPUT_PROFILE")
         fi

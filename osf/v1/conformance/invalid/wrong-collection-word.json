@@ -1,0 +1,59 @@
+{
+  "osf_version": "1.0",
+  "id": "wrong-collection-word",
+  "title": "Wrong collection word",
+  "language": "en",
+  "sources": [
+    {
+      "id": "nasb",
+      "label": "NASB 2020",
+      "type": "scripture",
+      "license": "Permission"
+    }
+  ],
+  "evidence": {
+    "verifier": "scripture-verify",
+    "verifier_version": "2.4.0",
+    "dimensions": {
+      "reference_exists": "pass",
+      "quotation_match": "not_checked",
+      "lexical_occurrence": "pass",
+      "permissions_status": "pass",
+      "source_availability": "offline_snapshot"
+    }
+  },
+  "rights": {
+    "scripture_translation": "NASB 2020",
+    "publisher_profile": "lockman-nasb",
+    "copyright_notice": "Scripture quotations taken from the NASB. Copyright by The Lockman Foundation.",
+    "license": "MIT"
+  },
+  "passages": [
+    {
+      "id": "gen-1-1",
+      "reference": "Genesis 1:1",
+      "book": "Genesis",
+      "text": "In the beginning.",
+      "word_bridge_ids": [
+        "gen-1-1"
+      ]
+    }
+  ],
+  "word_studies": [
+    {
+      "id": "hesed",
+      "title": "Steadfast love",
+      "relationship_type": "lexical_root",
+      "steps": [
+        {
+          "role": "hebrew",
+          "term": "hesed",
+          "strong": "H2617",
+          "gloss": "steadfast love"
+        }
+      ]
+    }
+  ],
+  "rabbinic_notes": [],
+  "content_hash": "sha256:53e5a254242ea95f89be95ebb51604684003bd920fb2b8aef0a218c3cec57ff5"
+}

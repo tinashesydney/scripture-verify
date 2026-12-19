@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import bisect
 import re
+import unicodedata
 
 from scripture_verify.canon import BOOKS, BY_NAME
 from scripture_verify.models import ERROR, WARNING, ComplianceReport, Finding
@@ -15,7 +17,7 @@ from scripture_verify.scripture import (
     scripture_findings,
 )
 
-_WORD = re.compile(r"[A-Za-z0-9]+(?:['’][A-Za-z]+)?")
+_APOSTROPHE = frozenset("'\u2019\u02bc\u05f3")
 _STRAIGHT_QUOTE = re.compile(r'"([^"]+)"', re.DOTALL)
 _CURLY_QUOTE = re.compile(r"“([^”]+)”", re.DOTALL)
 # A permission notice is a phrase, not a bare token. "ESV" or "copyright" alone
@@ -33,6 +35,56 @@ _COPYRIGHT = re.compile(
     re.IGNORECASE,
 )
 _NEAR = 120
+
+
+def _char_class(char: str) -> str:
+    """Letter, mark (including Hebrew points), number, internal apostrophe, or other."""
+
+    if char in _APOSTROPHE:
+        return "A"
+    category = unicodedata.category(char)
+    kind = category[0]
+    if kind in {"L", "M", "N"}:
+        return kind
+    return "O"
+
+
+def iter_word_spans(text: str):
+    """Yield ``[start, end)`` word spans using a UAX #29-style iterator.
+
+    A word is a run of letters, numbers, and combining marks (Hebrew points
+    included). An apostrophe stays inside the word only when it sits between
+    those characters. The manuscript is not normalized or rewritten.
+    """
+
+    length = len(text)
+    index = 0
+    while index < length:
+        if _char_class(text[index]) not in {"L", "N"}:
+            index += 1
+            continue
+        start = index
+        index += 1
+        while index < length:
+            kind = _char_class(text[index])
+            if kind in {"L", "N", "M"}:
+                index += 1
+                continue
+            if kind == "A":
+                look = index + 1
+                while look < length and _char_class(text[look]) == "M":
+                    look += 1
+                if look < length and _char_class(text[look]) in {"L", "N"}:
+                    index = look
+                    continue
+            break
+        yield start, index
+
+
+def count_words(text: str) -> int:
+    """Count Unicode words in ``text`` without changing it."""
+
+    return sum(1 for _ in iter_word_spans(text))
 
 
 def _quote_spans(text: str) -> list[tuple[int, int]]:
@@ -57,25 +109,74 @@ def _quote_spans(text: str) -> list[tuple[int, int]]:
     return spans
 
 
-def _associated(start: int, end: int, refs: list[ScriptureRef], text: str) -> bool:
-    for ref in refs:
-        if not ref.valid:
-            continue
-        if ref.start < end and start < ref.end:
-            return True
-        if start >= ref.end:
-            gap = text[ref.end : start]
-            distance = start - ref.end
-        elif ref.start >= end:
-            gap = text[end : ref.start]
-            distance = ref.start - end
+def _paragraph_breaks(text: str) -> list[int]:
+    breaks: list[int] = []
+    start = 0
+    while True:
+        found = text.find("\n\n", start)
+        if found < 0:
+            return breaks
+        breaks.append(found)
+        start = found + 1
+
+
+def _gap_has_paragraph(breaks: list[int], gap_start: int, gap_end: int) -> bool:
+    if gap_end - gap_start < 2:
+        return False
+    index = bisect.bisect_left(breaks, gap_start)
+    return index < len(breaks) and breaks[index] + 2 <= gap_end
+
+
+def _links(start: int, end: int, ref: ScriptureRef, breaks: list[int]) -> bool:
+    if ref.start < end and start < ref.end:
+        return True
+    if start >= ref.end:
+        distance = start - ref.end
+        gap_start, gap_end = ref.end, start
+    elif ref.start >= end:
+        distance = ref.start - end
+        gap_start, gap_end = end, ref.start
+    else:
+        return False
+    if distance > _NEAR:
+        return False
+    return not _gap_has_paragraph(breaks, gap_start, gap_end)
+
+
+def _associated_spans(
+    spans: list[tuple[int, int]],
+    refs: list[ScriptureRef],
+    text: str,
+) -> list[tuple[int, int]]:
+    """Keep quotation spans within 120 characters of a citation, without crossing a blank line.
+
+    Reference spans are sorted once. Each quotation then binary-searches the
+    nearby window and walks only that window, so a long manuscript does not
+    compare every quotation with every citation.
+    """
+
+    valid = sorted((ref for ref in refs if ref.valid), key=lambda ref: ref.start)
+    if not valid or not spans:
+        return []
+    monotonic = all(valid[index].end <= valid[index + 1].end for index in range(len(valid) - 1))
+    breaks = _paragraph_breaks(text)
+    chosen: list[tuple[int, int]] = []
+    left = 0
+    for start, end in sorted(spans):
+        if monotonic:
+            threshold = start - _NEAR
+            while left < len(valid) and valid[left].end < threshold:
+                left += 1
+            cursor = left
         else:
-            continue
-        if "\n\n" in gap:
-            continue
-        if distance <= _NEAR:
-            return True
-    return False
+            cursor = 0
+        limit = end + _NEAR
+        while cursor < len(valid) and valid[cursor].start <= limit:
+            if _links(start, end, valid[cursor], breaks):
+                chosen.append((start, end))
+                break
+            cursor += 1
+    return chosen
 
 
 def _merge(spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
@@ -91,14 +192,19 @@ def _merge(spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
     return [(start, end) for start, end in merged]
 
 
-def _words_inside(text: str, spans: list[tuple[int, int]]) -> int:
-    if not spans:
-        return 0
-    count = 0
-    for match in _WORD.finditer(text):
-        if any(start <= match.start() < end for start, end in spans):
-            count += 1
-    return count
+def _count_words(text: str, spans: list[tuple[int, int]]) -> tuple[int, int]:
+    """Return ``(total, inside)`` with one pass over the words and a moving span cursor."""
+
+    total = 0
+    inside = 0
+    cursor = 0
+    for start, _end in iter_word_spans(text):
+        total += 1
+        while cursor < len(spans) and spans[cursor][1] <= start:
+            cursor += 1
+        if cursor < len(spans) and spans[cursor][0] <= start < spans[cursor][1]:
+            inside += 1
+    return total, inside
 
 
 def _percent_ratio(part: int, whole: int) -> float:
@@ -168,11 +274,8 @@ def check_compliance(
     valid = [ref for ref in refs if ref.valid]
     verse_occurrences = sum(occurrence_count(ref) for ref in valid)
     unique_keys = {key for ref in valid for key in iter_verse_keys(ref)}
-    quote_spans = _merge(
-        [span for span in _quote_spans(text) if _associated(span[0], span[1], valid, text)]
-    )
-    total_words = len(_WORD.findall(text))
-    scripture_words = _words_inside(text, quote_spans)
+    quote_spans = _merge(_associated_spans(_quote_spans(text), valid, text))
+    total_words, scripture_words = _count_words(text, quote_spans)
     prose_words = max(0, total_words - scripture_words)
     raw_percent = _percent_ratio(scripture_words, total_words)
     scripture_percent = round(raw_percent, 2)

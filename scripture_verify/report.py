@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import hashlib
+import html
 import json
 import re
 from pathlib import Path
+from urllib.parse import quote
 
 from rich.console import Console
+from rich.markup import escape as escape_markup
 from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
@@ -30,6 +33,18 @@ _SARIF_LEVEL = {
 }
 
 
+def _utf8_safe(text: str) -> str:
+    """Drop lone surrogates so a report can be encoded as UTF-8."""
+
+    return str(text).encode("utf-8", errors="backslashreplace").decode("utf-8")
+
+
+def _markdown_cell(text: str) -> str:
+    safe = _utf8_safe(text).replace("\r", " ").replace("\n", " ")
+    escaped = html.escape(safe, quote=True).replace("|", "\\|").replace("`", "&#96;")
+    return escaped
+
+
 def render_json(report: AuditReport) -> str:
     return json.dumps(report.to_dict(), indent=2, ensure_ascii=False) + "\n"
 
@@ -43,18 +58,24 @@ def _rule_texts(rule: DiagnosticRule) -> tuple[str, str]:
     return full, help_text
 
 
+def _percent_encode_uri(path: str) -> str:
+    """Percent-encode each URI path segment and keep ``/`` separators."""
+
+    return "/".join(quote(segment, safe="") for segment in path.split("/"))
+
+
 def _repository_uri(path: str) -> str:
     """Repository-relative POSIX path. Absolute paths outside the cwd keep a POSIX tail."""
 
     candidate = Path(path)
     try:
-        relative = candidate.resolve().relative_to(Path.cwd().resolve())
-        return relative.as_posix()
+        text = candidate.resolve().relative_to(Path.cwd().resolve()).as_posix()
     except (OSError, ValueError):
         text = candidate.as_posix()
         if len(text) >= 2 and text[1] == ":":
             text = text[2:]
-        return text.lstrip("/") or candidate.name
+        text = text.lstrip("/") or candidate.name
+    return _percent_encode_uri(text)
 
 
 def _normalized_ref(finding: Finding) -> str:
@@ -102,7 +123,7 @@ def render_sarif(report: AuditReport, *, verbose: bool = False) -> str:
         result: dict = {
             "ruleId": rule_id,
             "level": _SARIF_LEVEL.get(finding.severity, "note"),
-            "message": {"text": finding.message},
+            "message": {"text": _utf8_safe(finding.message)},
             "partialFingerprints": {"scriptureVerify/v1": fingerprint},
         }
         if finding.path:
@@ -127,6 +148,7 @@ def render_sarif(report: AuditReport, *, verbose: bool = False) -> str:
         "version": "2.1.0",
         "runs": [
             {
+                "columnKind": "unicodeCodePoints",
                 "tool": {
                     "driver": {
                         "name": "scripture-verify",
@@ -143,6 +165,11 @@ def render_sarif(report: AuditReport, *, verbose: bool = False) -> str:
                 "results": results,
                 "properties": {
                     "dimensions": dict(report.dimensions),
+                    **(
+                        {"attested_dimensions": dict(report.attested_dimensions)}
+                        if report.attested_dimensions
+                        else {}
+                    ),
                 },
             }
         ],
@@ -182,7 +209,7 @@ def render_markdown(report: AuditReport, *, verbose: bool = False) -> str:
         profile_txt = f" ({item.profile['id']})" if item.profile else ""
         lines.extend(
             [
-                f"## Compliance: `{item.path}`{profile_txt}",
+                f"## Compliance: `{_markdown_cell(str(item.path))}`{_markdown_cell(profile_txt)}",
                 "",
                 f"- Citations: {item.citation_count}",
                 f"- Verse occurrences: {item.verse_occurrences} ({item.unique_verses} unique)",
@@ -211,10 +238,11 @@ def render_markdown(report: AuditReport, *, verbose: bool = False) -> str:
             ]
         )
         for finding in rows:
-            detail = finding.message.replace("|", "\\|")
-            location = finding.location.replace("|", "\\|")
+            detail = _markdown_cell(finding.message)
+            location = _markdown_cell(finding.location)
             lines.append(
-                f"| {finding.code or '-'} | {finding.severity} | {finding.verifier} | {location} | {detail} |"
+                f"| {_markdown_cell(finding.code or '-')} | {_markdown_cell(finding.severity)} | "
+                f"{_markdown_cell(finding.verifier)} | {location} | {detail} |"
             )
         lines.append("")
     else:
@@ -244,8 +272,14 @@ def render_text(report: AuditReport, *, verbose: bool = False, console: Console 
         ]
         if item.profile:
             parts.insert(0, f"Profile: {item.profile['id']} ({item.profile['publisher']}, effective {item.profile['effective_date']})")
-        body = "\n".join(parts)
-        console.print(Panel(body, title=f"Compliance · {item.path}", subtitle=state))
+        body = "\n".join(_utf8_safe(part) for part in parts)
+        console.print(
+            Panel(
+                Text(escape_markup(body)),
+                title=escape_markup(_utf8_safe(f"Compliance · {item.path}")),
+                subtitle=state,
+            )
+        )
     rows = [
         finding
         for finding in report.findings
@@ -261,15 +295,19 @@ def render_text(report: AuditReport, *, verbose: bool = False, console: Console 
         for finding in rows:
             style = _SEVERITY_STYLE.get(finding.severity, "")
             table.add_row(
-                finding.code or "-",
-                Text(finding.severity, style=style),
-                finding.verifier,
-                finding.location,
-                finding.message,
+                escape_markup(_utf8_safe(finding.code or "-")),
+                Text(escape_markup(_utf8_safe(finding.severity)), style=style),
+                escape_markup(_utf8_safe(finding.verifier)),
+                escape_markup(_utf8_safe(finding.location)),
+                Text(escape_markup(_utf8_safe(finding.message))),
             )
         console.print(table)
     else:
         console.print("No errors or warnings.")
+    console.print(
+        "Dimensions: " + ", ".join(f"{key}={value}" for key, value in report.dimensions.items()),
+        soft_wrap=True,
+    )
     console.print(
         f"{report.error_count} errors, {report.warning_count} warnings, {report.info_count} notes."
     )
@@ -303,6 +341,7 @@ def emit_report(
         text = render_markdown(report, verbose=verbose)
     else:
         text = render_markdown(report, verbose=verbose)
+    text = _utf8_safe(text)
     if output is not None:
         output.write_text(text, encoding="utf-8")
         return

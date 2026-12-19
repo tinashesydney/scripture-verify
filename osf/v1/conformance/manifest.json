@@ -1,0 +1,95 @@
+{
+  "description": "Expected scripture-verify outcome for each OSF v1 conformance fixture. outcome pass means no errors; warn means no errors and the named warning; fail means the named error is present.",
+  "fixtures": [
+    {
+      "path": "invalid/dangling-topic-id.json",
+      "outcome": "fail",
+      "code": "SV603",
+      "severity": "error"
+    },
+    {
+      "path": "invalid/duplicate-id.json",
+      "outcome": "fail",
+      "code": "SV604",
+      "severity": "error"
+    },
+    {
+      "path": "invalid/legacy-hash.json",
+      "outcome": "warn",
+      "code": "SV606",
+      "severity": "warning"
+    },
+    {
+      "path": "invalid/lone-surrogate.json",
+      "outcome": "fail",
+      "code": "SV605",
+      "severity": "error"
+    },
+    {
+      "path": "invalid/missing-fields.json",
+      "outcome": "fail",
+      "code": "SV601",
+      "severity": "error"
+    },
+    {
+      "path": "invalid/nonportable-integer.json",
+      "outcome": "fail",
+      "code": "SV605",
+      "severity": "error"
+    },
+    {
+      "path": "invalid/wrong-collection-location.json",
+      "outcome": "fail",
+      "code": "SV603",
+      "severity": "error"
+    },
+    {
+      "path": "invalid/wrong-collection-parallel.json",
+      "outcome": "fail",
+      "code": "SV603",
+      "severity": "error"
+    },
+    {
+      "path": "invalid/wrong-collection-passage.json",
+      "outcome": "fail",
+      "code": "SV603",
+      "severity": "error"
+    },
+    {
+      "path": "invalid/wrong-collection-rabbinic.json",
+      "outcome": "fail",
+      "code": "SV603",
+      "severity": "error"
+    },
+    {
+      "path": "invalid/wrong-collection-topic.json",
+      "outcome": "fail",
+      "code": "SV603",
+      "severity": "error"
+    },
+    {
+      "path": "invalid/wrong-collection-word.json",
+      "outcome": "fail",
+      "code": "SV603",
+      "severity": "error"
+    },
+    {
+      "path": "valid/minimal.json",
+      "outcome": "pass",
+      "code": "SV601",
+      "severity": "info"
+    },
+    {
+      "path": "valid/no-topics.json",
+      "outcome": "pass",
+      "code": "SV601",
+      "severity": "info"
+    },
+    {
+      "path": "valid/numeric-edges.json",
+      "outcome": "pass",
+      "code": "SV601",
+      "severity": "info"
+    }
+  ]
+}

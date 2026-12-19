@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import stat
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -33,6 +34,8 @@ SKIP_DIRS = {
     ".pytest_cache",
 }
 MAX_BYTES = 8_000_000
+MAX_TOTAL_BYTES = 32_000_000
+MAX_FILES = 10_000
 
 
 @dataclass
@@ -56,25 +59,68 @@ class AuditOptions:
     lock: Path | None = None
 
 
-def iter_inputs(path: Path) -> list[Path]:
-    """Return the files an audit should read."""
+def _mode(path: Path) -> int | None:
+    try:
+        return os.lstat(path).st_mode
+    except OSError:
+        return None
 
-    if path.is_file():
+
+def iter_inputs(path: Path) -> list[Path]:
+    """Return regular files an audit should read.
+
+    Symlinks and special files are not followed. An explicit path that is not
+    a real directory or a regular file raises ``ValueError`` (CLI exit 3).
+    """
+
+    mode = _mode(path)
+    if mode is None:
+        return []
+    if stat.S_ISLNK(mode) or not (stat.S_ISREG(mode) or stat.S_ISDIR(mode)):
+        raise ValueError(f"{path} is not a regular file or directory.")
+    if stat.S_ISREG(mode):
         return [path]
     found: list[Path] = []
-    for directory, dirnames, filenames in os.walk(path):
-        dirnames[:] = sorted(name for name in dirnames if name not in SKIP_DIRS and not name.startswith("."))
+    for directory, dirnames, filenames in os.walk(path, followlinks=False):
+        kept: list[str] = []
+        for name in sorted(dirnames):
+            if name in SKIP_DIRS or name.startswith("."):
+                continue
+            child_mode = _mode(Path(directory) / name)
+            if child_mode is not None and stat.S_ISDIR(child_mode) and not stat.S_ISLNK(child_mode):
+                kept.append(name)
+        dirnames[:] = kept
         for name in sorted(filenames):
             if name.startswith("."):
                 continue
             candidate = Path(directory) / name
-            if candidate.suffix.lower() in TEXT_SUFFIXES:
+            if candidate.suffix.lower() not in TEXT_SUFFIXES:
+                continue
+            child_mode = _mode(candidate)
+            if child_mode is not None and stat.S_ISREG(child_mode):
                 found.append(candidate)
     return found
 
 
 def _read(path: Path) -> str:
-    return path.read_text(encoding="utf-8")
+    """Read a regular file without following a symlink swapped in after the walk."""
+
+    flags = os.O_RDONLY
+    flags |= getattr(os, "O_NOFOLLOW", 0)
+    descriptor = os.open(path, flags)
+    try:
+        info = os.fstat(descriptor)
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError(f"{path} is not a regular file.")
+        with os.fdopen(descriptor, "rb") as handle:
+            descriptor = -1
+            blob = handle.read(MAX_BYTES + 1)
+    finally:
+        if descriptor >= 0:
+            os.close(descriptor)
+    if len(blob) > MAX_BYTES:
+        raise ValueError(f"{path} exceeds the {MAX_BYTES} byte limit.")
+    return blob.decode("utf-8")
 
 
 def _compute_dimensions(report: AuditReport, options: AuditOptions) -> dict[str, str]:
@@ -131,11 +177,15 @@ def audit_paths(paths: list[Path], options: AuditOptions | None = None) -> Audit
     files: list[Path] = []
     seen: set[Path] = set()
     empty_dirs: list[Path] = []
+    truncated = False
     for path in paths:
         found = iter_inputs(path)
         if path.is_dir() and not found:
             empty_dirs.append(path)
         for item in found:
+            if len(files) >= MAX_FILES:
+                truncated = True
+                break
             try:
                 key = item.resolve()
             except OSError:
@@ -144,7 +194,21 @@ def audit_paths(paths: list[Path], options: AuditOptions | None = None) -> Audit
                 continue
             seen.add(key)
             files.append(item)
+        if truncated:
+            break
     report = AuditReport(files=[str(item) for item in files])
+    if truncated:
+        report.findings.append(
+            Finding(
+                verifier="audit",
+                severity=WARNING,
+                code="SV701",
+                message=(
+                    f"Stopped after {MAX_FILES} files because the audit file-count budget was reached."
+                ),
+                path=str(paths[0]) if paths else None,
+            )
+        )
     for directory in empty_dirs:
         report.findings.append(
             Finding(
@@ -174,10 +238,12 @@ def audit_paths(paths: list[Path], options: AuditOptions | None = None) -> Audit
             min_interval=options.min_interval,
             lock=lock_entries,
         )
+    total_bytes = 0
     for item in files:
         label = str(item)
         try:
-            if item.stat().st_size > MAX_BYTES:
+            size = item.stat().st_size
+            if size > MAX_BYTES:
                 report.findings.append(
                     Finding(
                         verifier="audit",
@@ -188,8 +254,23 @@ def audit_paths(paths: list[Path], options: AuditOptions | None = None) -> Audit
                     )
                 )
                 continue
+            if total_bytes + size > MAX_TOTAL_BYTES:
+                report.findings.append(
+                    Finding(
+                        verifier="audit",
+                        severity=WARNING,
+                        code="SV701",
+                        message=(
+                            f"Stopped before {label} because the audit reached the "
+                            f"{MAX_TOTAL_BYTES} byte budget."
+                        ),
+                        path=label,
+                    )
+                )
+                break
             text = _read(item)
-        except (OSError, UnicodeError) as exc:
+            total_bytes += size
+        except (OSError, UnicodeError, ValueError) as exc:
             report.findings.append(
                 Finding(
                     verifier="audit",

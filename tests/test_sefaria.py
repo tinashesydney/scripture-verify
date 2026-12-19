@@ -1,11 +1,22 @@
 """Rabbinic detection and the Sefaria client, with HTTP mocked."""
 
+import io
+import json
+import ssl
+import urllib.error
+import urllib.request
+from email.message import EmailMessage
 from pathlib import Path
 
 from scripture_verify.cache import ResultCache
 from scripture_verify.sefaria import (
+    BODY_LIMIT,
     NetworkError,
     SefariaClient,
+    SefariaRedirectHandler,
+    _default_fetch,
+    _read_bounded,
+    build_sefaria_opener,
     check_sefaria,
     detect_rabbinic,
     ref_to_path,
@@ -214,3 +225,206 @@ def test_v2_fallback_snippet(tmp_path: Path):
     result = client.lookup("Bava Batra 10a")
     assert result.status == "verified"
     assert result.snippet == "Rabbi said: charity."
+
+
+def test_definitive_404_is_cached_and_transient_statuses_are_not(tmp_path: Path):
+    def run(status: int):
+        calls = {"count": 0}
+
+        def fetch(url: str) -> dict:
+            calls["count"] += 1
+            return {"error": "from sefaria", "_status": status}
+
+        cache = ResultCache(tmp_path / f"cache-{status}.json")
+        client = _client(fetch, cache, [], interval=0)
+        first = client.lookup("Chullin 91a")
+        second = client.lookup("Chullin 91a")
+        return first, second, calls["count"], cache
+
+    found, again, calls, cache = run(404)
+    assert found.status == "not_found"
+    assert again.cached is True
+    assert calls == 1
+    assert cache.entries
+
+    for status in (408, 429, 503):
+        first, second, calls, cache = run(status)
+        assert first.status == "unavailable"
+        assert second.status == "unavailable"
+        assert second.cached is False
+        assert calls >= 2
+        assert cache.entries == {}
+
+
+def test_oversized_body_is_rejected():
+    class Response:
+        def read(self, amount: int = -1) -> bytes:
+            assert amount == BODY_LIMIT + 1
+            return b"x" * amount
+
+    try:
+        _read_bounded(Response())
+    except NetworkError as exc:
+        assert "2 MiB" in str(exc)
+    else:
+        raise AssertionError("oversized body was accepted")
+
+
+def test_slow_body_hits_the_read_deadline():
+    class Response:
+        def read(self, amount: int = -1) -> bytes:
+            return b"{}"
+
+    times = iter((0.0, 11.0))
+
+    def monotonic() -> float:
+        return next(times)
+
+    try:
+        _read_bounded(Response(), monotonic=monotonic)
+    except NetworkError as exc:
+        assert "deadline" in str(exc)
+    else:
+        raise AssertionError("slow body was accepted")
+
+
+def test_disallowed_redirect_and_tls_floor():
+    handler = SefariaRedirectHandler()
+    request = urllib.request.Request("https://www.sefaria.org/api/name/Genesis")
+    for target in (
+        "http://www.sefaria.org/api/name/Genesis",
+        "https://evil.example/api/name/Genesis",
+        "https://user@sefaria.org/api/name/Genesis",
+    ):
+        try:
+            handler.redirect_request(request, None, 302, "Found", {}, target)
+        except urllib.error.URLError as exc:
+            assert "disallowed redirect" in str(exc)
+        else:
+            raise AssertionError(target)
+    allowed = handler.redirect_request(
+        request, None, 302, "Found", {}, "https://sefaria.org/api/name/Genesis"
+    )
+    assert allowed is not None
+    assert allowed.full_url == "https://sefaria.org/api/name/Genesis"
+    opener = build_sefaria_opener()
+    redirect = next(handler for handler in opener.handlers if isinstance(handler, SefariaRedirectHandler))
+    https = next(handler for handler in opener.handlers if isinstance(handler, urllib.request.HTTPSHandler))
+    assert redirect.max_redirections == 3
+    assert https._context.minimum_version == ssl.TLSVersion.TLSv1_2
+
+
+def test_retry_after_stays_inside_the_deadline():
+    class Response:
+        def __init__(self, body: bytes, status: int = 200) -> None:
+            self._body = body
+            self.status = status
+
+        def read(self, amount: int = -1) -> bytes:
+            data, self._body = self._body[:amount], self._body[amount:]
+            return data
+
+        def close(self) -> None:
+            return None
+
+    class Opener:
+        def __init__(self, items: list) -> None:
+            self.items = list(items)
+
+        def open(self, request, timeout=None):
+            item = self.items.pop(0)
+            if isinstance(item, Exception):
+                raise item
+            return item
+
+    clock = {"monotonic": 0.0, "wall": 1_700_000_000.0}
+    slept: list[float] = []
+
+    def monotonic() -> float:
+        return clock["monotonic"]
+
+    def wall() -> float:
+        return clock["wall"]
+
+    def sleep(seconds: float) -> None:
+        slept.append(seconds)
+        clock["monotonic"] += seconds
+        clock["wall"] += seconds
+
+    headers = EmailMessage()
+    headers["Retry-After"] = "1"
+    busy = urllib.error.HTTPError(
+        "https://www.sefaria.org/api/name/X",
+        429,
+        "Too Many",
+        headers,
+        io.BytesIO(b'{"error":"slow"}'),
+    )
+    payload = _default_fetch(
+        "https://www.sefaria.org/api/name/X",
+        12,
+        opener=Opener([busy, Response(b'{"is_ref": true, "ref": "Chullin 91a"}')]),
+        sleep=sleep,
+        monotonic=monotonic,
+        wall=wall,
+    )
+    assert slept == [1.0]
+    assert payload["ref"] == "Chullin 91a"
+
+    late = EmailMessage()
+    late["Retry-After"] = "100"
+    denied = urllib.error.HTTPError(
+        "https://www.sefaria.org/api/name/X",
+        503,
+        "Unavailable",
+        late,
+        io.BytesIO(b"{}"),
+    )
+    slept.clear()
+    try:
+        _default_fetch(
+            "https://www.sefaria.org/api/name/X",
+            12,
+            opener=Opener([denied]),
+            sleep=sleep,
+            monotonic=monotonic,
+            wall=wall,
+        )
+    except NetworkError as exc:
+        assert "503" in str(exc)
+    else:
+        raise AssertionError("long Retry-After was followed")
+    assert slept == []
+
+
+def test_cache_drops_invalid_entries_and_writes_atomically(tmp_path: Path):
+    path = tmp_path / "cache.json"
+    path.write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "entries": {
+                    "good": {
+                        "query": "Chullin 91a",
+                        "status": "verified",
+                        "canonical": "Chullin 91a",
+                        "url": "https://www.sefaria.org/Chullin.91a",
+                        "snippet": "Rav",
+                        "message": "verified",
+                        "language": "en",
+                    },
+                    "transient": {"query": "Chullin 91a", "status": "unavailable", "message": "down"},
+                    "shapeless": {"status": "not_found"},
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    cache = ResultCache(path)
+    assert set(cache.entries) == {"good"}
+    cache.put("also", {"query": "Bava Batra 10a", "status": "not_found", "message": "missing"})
+    cache.save()
+    assert not list(path.parent.glob("*.tmp"))
+    loaded = json.loads(path.read_text(encoding="utf-8"))
+    assert set(loaded["entries"]) == {"good", "also"}
+    assert loaded["entries"]["also"]["status"] == "not_found"

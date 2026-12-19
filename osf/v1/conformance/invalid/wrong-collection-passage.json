@@ -1,0 +1,66 @@
+{
+  "osf_version": "1.0",
+  "id": "wrong-collection-passage",
+  "title": "Wrong collection passage",
+  "language": "en",
+  "sources": [
+    {
+      "id": "nasb",
+      "label": "NASB 2020",
+      "type": "scripture",
+      "license": "Permission"
+    }
+  ],
+  "evidence": {
+    "verifier": "scripture-verify",
+    "verifier_version": "2.4.0",
+    "dimensions": {
+      "reference_exists": "pass",
+      "quotation_match": "not_checked",
+      "lexical_occurrence": "pass",
+      "permissions_status": "pass",
+      "source_availability": "offline_snapshot"
+    }
+  },
+  "rights": {
+    "scripture_translation": "NASB 2020",
+    "publisher_profile": "lockman-nasb",
+    "copyright_notice": "Scripture quotations taken from the NASB. Copyright by The Lockman Foundation.",
+    "license": "MIT"
+  },
+  "passages": [
+    {
+      "id": "gen-1-1",
+      "reference": "Genesis 1:1",
+      "book": "Genesis",
+      "text": "In the beginning."
+    }
+  ],
+  "word_studies": [
+    {
+      "id": "hesed",
+      "title": "Steadfast love",
+      "relationship_type": "lexical_root",
+      "steps": [
+        {
+          "role": "hebrew",
+          "term": "hesed",
+          "strong": "H2617",
+          "gloss": "steadfast love"
+        }
+      ],
+      "passage_ids": [
+        "creation"
+      ]
+    }
+  ],
+  "rabbinic_notes": [],
+  "topics": [
+    {
+      "id": "creation",
+      "number": "1",
+      "title": "Creation"
+    }
+  ],
+  "content_hash": "sha256:e5298414ea3bc14e63405334ca5ee48d89caf02cbfb561a26ba6e8086ae1a282"
+}
