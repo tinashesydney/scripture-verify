@@ -158,10 +158,11 @@ def test_clean_crossway_strict_exits_zero(tmp_path: Path, capsys):
     assert code == 0
     payload = json.loads(capsys.readouterr().out)
     assert payload["summary"]["errors"] == 0
-    assert payload["summary"]["warnings"] == 0
     codes = {finding["code"] for finding in payload["findings"]}
     assert "SV503" not in codes
-    assert "SV504" not in codes
+    advisories = [finding for finding in payload["findings"] if finding["code"] == "SV504"]
+    assert advisories and advisories[0]["severity"] == "warning"
+    assert payload["summary"]["warnings"] == len(advisories)
 
 
 def test_json_stdout_is_utf8_when_encoding_is_cp1252(tmp_path: Path, monkeypatch):

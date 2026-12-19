@@ -9,19 +9,27 @@ from pathlib import Path
 
 from scripture_verify.audit import AuditOptions, audit_path, audit_paths
 from scripture_verify.cache import ResultCache
-from scripture_verify.models import AuditReport
-from scripture_verify.osf import validate_osf_file
+from scripture_verify.canon import BOOKS, USFM_CODE
+from scripture_verify.diagnostics import ADVISORY_WARNING_CODES, DIAGNOSTICS
+from scripture_verify.jcs import JcsError, jcs_self_check
+from scripture_verify.models import WARNING, AuditReport
+from scripture_verify.osf import compute_content_hash, load_osf_schema, validate_osf_file
 from scripture_verify.profiles import PROFILES, list_profiles
 from scripture_verify.report import emit_report
-from scripture_verify.sefaria import SefariaClient
+from scripture_verify.scripture import find_scripture_refs
+from scripture_verify.sefaria import (
+    SefariaClient,
+    build_sefaria_lock,
+    load_offline_snapshot,
+)
 from scripture_verify.textutil import configure_utf8_stdio, write_stdout
 from scripture_verify.version import __version__
 
 # Stable exit codes:
 # 0 = pass
-# 1 = errors found (in --strict, or OSF validation errors)
-# 2 = warnings found in --strict (when no errors)
-# 3 = usage / missing path / invalid argument / schema error
+# 1 = errors found (in --strict, or when --fail-on reaches them)
+# 2 = warnings found (in --strict, excluding advisory SV504 unless --fail-on warning)
+# 3 = usage / missing path / invalid argument / OSF schema error
 # 4 = network / source unavailable
 EXIT_OK = 0
 EXIT_ERRORS = 1
@@ -30,8 +38,17 @@ EXIT_USAGE = 3
 EXIT_UNAVAILABLE = 4
 
 
-def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
+class ScriptureArgumentParser(argparse.ArgumentParser):
+    """Argument parser whose usage errors exit 3, matching the CLI contract."""
+
+    def error(self, message: str) -> None:
+        self.print_usage(sys.stderr)
+        print(f"{self.prog}: error: {message}", file=sys.stderr)
+        raise SystemExit(EXIT_USAGE)
+
+
+def build_parser() -> ScriptureArgumentParser:
+    parser = ScriptureArgumentParser(
         prog="scripture-verify",
         description=(
             "Lint Scripture citations, publisher quotation limits, rabbinic citations, "
@@ -49,12 +66,36 @@ def build_parser() -> argparse.ArgumentParser:
     shared.add_argument(
         "--strict",
         action="store_true",
-        help="exit 1 on errors, 2 on warnings, or 4 when external sources are unavailable",
+        help=(
+            "exit 1 on errors, 2 on warnings other than advisory SV504, "
+            "or 4 when external sources are unavailable"
+        ),
+    )
+    shared.add_argument(
+        "--fail-on",
+        choices=("error", "warning", "never"),
+        default=None,
+        help=(
+            "exit threshold. error: errors only. warning: errors and every warning, including SV504. "
+            "never: exit 0. With --strict and no --fail-on, non-advisory warnings fail the run."
+        ),
     )
     shared.add_argument(
         "--verbose",
         action="store_true",
-        help="include informational notes in text and markdown output",
+        help="include informational notes in text, markdown, and SARIF output",
+    )
+    shared.add_argument(
+        "--output",
+        type=Path,
+        default=None,
+        help="write the report to FILE instead of stdout",
+    )
+    shared.add_argument(
+        "--versification",
+        choices=("english", "mt", "auto"),
+        default="auto",
+        help="verse numbering used while parsing scripture citations (default: auto)",
     )
     limits = argparse.ArgumentParser(add_help=False)
     limits.add_argument(
@@ -91,7 +132,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="minimum seconds between Sefaria requests (default: 0.4)",
     )
 
-    sub = parser.add_subparsers(dest="command", required=True)
+    sub = parser.add_subparsers(dest="command", required=True, parser_class=ScriptureArgumentParser)
     audit = sub.add_parser("audit", parents=[shared, limits, network], help="run every enabled verifier on files or directories")
     audit.add_argument(
         "paths",
@@ -103,9 +144,27 @@ def build_parser() -> argparse.ArgumentParser:
     audit.add_argument("--no-sefaria", action="store_true", help="skip rabbinic citation checks")
     audit.add_argument("--no-strongs", action="store_true", help="skip Strong's number checks")
     audit.add_argument("--lexicon", type=Path, default=None, help="JSON or CSV lexicon extension")
+    audit.add_argument(
+        "--lock",
+        type=Path,
+        default=None,
+        help="Sefaria lockfile. With --offline, a citation missing from the file is SV404.",
+    )
 
-    sefaria = sub.add_parser("sefaria", parents=[shared, network], help="look up one citation on Sefaria")
-    sefaria.add_argument("ref", help="citation to resolve, for example 'Chullin 91a'")
+    sefaria = sub.add_parser("sefaria", help="look up one citation on Sefaria, or write a lockfile")
+    sefaria_sub = sefaria.add_subparsers(
+        dest="sefaria_command",
+        required=True,
+        parser_class=ScriptureArgumentParser,
+    )
+    lookup = sefaria_sub.add_parser("lookup", parents=[shared, network], help="look up one citation on Sefaria")
+    lookup.add_argument("ref", help="citation to resolve, for example 'Chullin 91a'")
+    lock = sefaria_sub.add_parser("lock", help="write a Sefaria lockfile for citations found in PATHS")
+    lock.add_argument("paths", nargs="+", type=Path, help="files or directories to scan")
+    lock.add_argument("-o", "--output", type=Path, required=True, help="lockfile to write")
+    lock.add_argument("--offline", action="store_true", help="lock citations the bundled snapshot can verify")
+    lock.add_argument("--timeout", type=float, default=12.0)
+    lock.add_argument("--min-interval", type=float, default=0.4)
 
     compliance = sub.add_parser(
         "compliance",
@@ -115,14 +174,50 @@ def build_parser() -> argparse.ArgumentParser:
     compliance.add_argument("path", type=Path, help="Markdown, text, or JSON file, or a directory of them")
 
     osf_parser = sub.add_parser("osf", help="Open Study Format (OSF v1) utilities")
-    osf_sub = osf_parser.add_subparsers(dest="osf_command", required=True)
-    osf_val = osf_sub.add_parser("validate", parents=[shared], help="validate an OSF v1 study JSON file")
-    osf_val.add_argument("path", type=Path, help="path to an OSF v1 JSON file")
-    osf_val.add_argument("--verify-hash", action="store_true", help="verify content_hash matches canonical study JSON")
+    osf_sub = osf_parser.add_subparsers(
+        dest="osf_command",
+        required=True,
+        parser_class=ScriptureArgumentParser,
+    )
+    osf_val = osf_sub.add_parser("validate", parents=[shared], help="validate OSF v1 study JSON files")
+    osf_val.add_argument("paths", nargs="+", type=Path, help="OSF v1 JSON files")
+    osf_val.add_argument("--verify-hash", action="store_true", help="verify content_hash matches RFC 8785 canonical JSON")
+    osf_hash = osf_sub.add_parser("hash", help="print or write the RFC 8785 content_hash")
+    osf_hash.add_argument("path", type=Path, help="OSF v1 JSON file")
+    osf_hash.add_argument("--write", action="store_true", help="store the hash in the file's content_hash field")
+
+    refs = sub.add_parser("refs", help="print scripture references as OSIS, USFM, or JSON")
+    refs.add_argument("path", type=Path, help="file to scan")
+    refs.add_argument("--format", choices=("osis", "usfm", "json"), default="json")
+    refs.add_argument("--versification", choices=("english", "mt", "auto"), default="auto")
+    refs.add_argument("--output", type=Path, default=None, help="write the references to FILE")
+
+    doctor = sub.add_parser("doctor", help="report whether offline checks can run")
+    doctor.add_argument("--format", choices=("text", "json"), default="text")
+
+    mcp = sub.add_parser("mcp", help="run the read-only stdio MCP server")
+    mcp.add_argument(
+        "--allow-dir",
+        action="append",
+        type=Path,
+        default=None,
+        help="directory validate_osf_study may read (repeatable; default: the working directory)",
+    )
 
     profiles_cmd = sub.add_parser("profiles", help="list dated publisher quotation profiles")
     profiles_cmd.add_argument("--format", choices=("text", "json"), default="text")
     return parser
+
+
+def _normalize_argv(argv: list[str]) -> list[str]:
+    """Keep ``sefaria CITATION`` working beside ``sefaria lock``."""
+
+    if not argv or argv[0] != "sefaria":
+        return argv
+    rest = argv[1:]
+    if not rest or rest[0] in {"lock", "lookup", "-h", "--help"}:
+        return argv
+    return ["sefaria", "lookup", *rest]
 
 
 def _cache_for(args: argparse.Namespace) -> ResultCache | None:
@@ -132,15 +227,23 @@ def _cache_for(args: argparse.Namespace) -> ResultCache | None:
     return ResultCache(path, enabled=True)
 
 
-def _exit_for(report: AuditReport, strict: bool) -> int:
-    if not strict:
+def _exit_for(report: AuditReport, *, strict: bool, fail_on: str | None) -> int:
+    mode = fail_on if fail_on is not None else ("warning" if strict else "never")
+    if mode == "never":
         return EXIT_OK
     if report.error_count:
         return EXIT_ERRORS
-    if report.dimensions.get("source_availability") == "unavailable":
+    if strict and report.dimensions.get("source_availability") == "unavailable":
         return EXIT_UNAVAILABLE
-    if report.warning_count:
-        return EXIT_WARNINGS
+    if mode == "warning":
+        warnings = [
+            finding
+            for finding in report.findings
+            if finding.severity == WARNING
+            and (fail_on == "warning" or finding.code not in ADVISORY_WARNING_CODES)
+        ]
+        if warnings:
+            return EXIT_WARNINGS
     return EXIT_OK
 
 
@@ -159,6 +262,15 @@ def _validate_limits(args: argparse.Namespace) -> int | None:
         print("max-percent must be between 0 and 100", file=sys.stderr)
         return EXIT_USAGE
     return None
+
+
+def _emit(report: AuditReport, args: argparse.Namespace) -> None:
+    emit_report(
+        report,
+        args.format,
+        verbose=args.verbose,
+        output=getattr(args, "output", None),
+    )
 
 
 def _cmd_audit(args: argparse.Namespace) -> int:
@@ -183,14 +295,16 @@ def _cmd_audit(args: argparse.Namespace) -> int:
         cache=_cache_for(args),
         timeout=args.timeout,
         min_interval=args.min_interval,
+        versification=args.versification,
+        lock=args.lock,
     )
     try:
         report = audit_paths(list(args.paths), options)
     except ValueError as exc:
         print(str(exc), file=sys.stderr)
         return EXIT_USAGE
-    emit_report(report, args.format, verbose=args.verbose)
-    return _exit_for(report, args.strict)
+    _emit(report, args)
+    return _exit_for(report, strict=args.strict, fail_on=args.fail_on)
 
 
 def _cmd_compliance(args: argparse.Namespace) -> int:
@@ -208,17 +322,20 @@ def _cmd_compliance(args: argparse.Namespace) -> int:
         max_percent=args.max_percent,
         require_copyright=args.require_copyright,
         profile=args.profile,
+        versification=args.versification,
     )
     try:
         report = audit_path(args.path, options)
     except ValueError as exc:
         print(str(exc), file=sys.stderr)
         return EXIT_USAGE
-    emit_report(report, args.format, verbose=args.verbose)
-    return _exit_for(report, args.strict)
+    _emit(report, args)
+    return _exit_for(report, strict=args.strict, fail_on=args.fail_on)
 
 
 def _cmd_sefaria(args: argparse.Namespace) -> int:
+    if args.sefaria_command == "lock":
+        return _cmd_sefaria_lock(args)
     client = SefariaClient(
         cache=_cache_for(args),
         offline=args.offline,
@@ -228,31 +345,37 @@ def _cmd_sefaria(args: argparse.Namespace) -> int:
     result = client.lookup(args.ref)
     if client.cache is not None:
         client.cache.save()
-    payload = result.to_dict()
     if args.format == "json":
-        write_stdout(json.dumps(payload, indent=2, ensure_ascii=False) + "\n")
+        rendered = json.dumps(result.to_dict(), indent=2, ensure_ascii=False) + "\n"
     elif args.format == "markdown":
-        lines = [
-            f"# {result.canonical or result.query}",
-            "",
-            f"- Status: {result.status}",
-            f"- Query: {result.query}",
-            f"- Canonical: {result.canonical or ''}",
-            f"- URL: {result.url or ''}",
-            "",
-            result.snippet or result.message,
-            "",
-        ]
-        sys.stdout.write("\n".join(lines))
+        rendered = "\n".join(
+            [
+                f"# {result.canonical or result.query}",
+                "",
+                f"- Status: {result.status}",
+                f"- Query: {result.query}",
+                f"- Canonical: {result.canonical or ''}",
+                f"- URL: {result.url or ''}",
+                "",
+                result.snippet or result.message,
+                "",
+            ]
+        )
     else:
-        print(result.canonical or result.query)
-        print(f"Status: {result.status}")
+        lines = [result.canonical or result.query, f"Status: {result.status}"]
         if result.url:
-            print(f"URL: {result.url}")
+            lines.append(f"URL: {result.url}")
         if result.snippet:
-            print(f"Snippet: {result.snippet}")
+            lines.append(f"Snippet: {result.snippet}")
         elif result.message:
-            print(result.message)
+            lines.append(result.message)
+        rendered = "\n".join(lines) + "\n"
+    if args.output is not None:
+        args.output.write_text(rendered, encoding="utf-8")
+    elif args.format == "text":
+        sys.stdout.write(rendered)
+    else:
+        write_stdout(rendered)
     if result.status == "verified":
         return EXIT_OK
     if result.status == "unavailable":
@@ -260,17 +383,172 @@ def _cmd_sefaria(args: argparse.Namespace) -> int:
     return EXIT_ERRORS
 
 
-def _cmd_osf(args: argparse.Namespace) -> int:
-    if args.osf_command == "validate":
-        missing = _require_path(args.path)
+def _cmd_sefaria_lock(args: argparse.Namespace) -> int:
+    for path in args.paths:
+        missing = _require_path(path)
         if missing is not None:
             return missing
-        report = validate_osf_file(args.path, verify_hash=args.verify_hash)
-        emit_report(report, args.format, verbose=args.verbose)
-        if report.error_count:
-            return EXIT_USAGE
-        return EXIT_OK
-    return EXIT_USAGE
+    client = SefariaClient(
+        offline=args.offline,
+        timeout=args.timeout,
+        min_interval=args.min_interval,
+    )
+    try:
+        payload = build_sefaria_lock(list(args.paths), client)
+    except (OSError, UnicodeError, ValueError) as exc:
+        print(str(exc), file=sys.stderr)
+        return EXIT_USAGE
+    args.output.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    print(f"Wrote {len(payload['entries'])} entries to {args.output}", file=sys.stderr)
+    return EXIT_OK
+
+
+def _combine(reports: list[AuditReport]) -> AuditReport:
+    files: list[str] = []
+    findings = []
+    for report in reports:
+        files.extend(report.files)
+        findings.extend(report.findings)
+    combined = AuditReport(files=files, findings=findings)
+    if reports:
+        combined.dimensions = dict(reports[-1].dimensions)
+    return combined
+
+
+def _cmd_osf(args: argparse.Namespace) -> int:
+    if args.osf_command == "hash":
+        return _cmd_osf_hash(args)
+    if args.osf_command != "validate":
+        return EXIT_USAGE
+    reports: list[AuditReport] = []
+    for path in args.paths:
+        missing = _require_path(path)
+        if missing is not None:
+            return missing
+        reports.append(validate_osf_file(path, verify_hash=args.verify_hash))
+    report = _combine(reports)
+    _emit(report, args)
+    if report.error_count:
+        return EXIT_USAGE
+    return _exit_for(report, strict=args.strict, fail_on=args.fail_on)
+
+
+def _cmd_osf_hash(args: argparse.Namespace) -> int:
+    missing = _require_path(args.path)
+    if missing is not None:
+        return missing
+    try:
+        data = json.loads(args.path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        print(f"Could not parse OSF JSON file {args.path}: {exc}", file=sys.stderr)
+        return EXIT_USAGE
+    if not isinstance(data, dict):
+        print("OSF document root must be a JSON object.", file=sys.stderr)
+        return EXIT_USAGE
+    try:
+        digest = compute_content_hash(data)
+    except JcsError as exc:
+        print(f"SV605: {exc}", file=sys.stderr)
+        return EXIT_ERRORS
+    if args.write:
+        data["content_hash"] = digest
+        args.path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    write_stdout(digest + "\n")
+    return EXIT_OK
+
+
+def _cmd_refs(args: argparse.Namespace) -> int:
+    missing = _require_path(args.path)
+    if missing is not None:
+        return missing
+    try:
+        text = args.path.read_text(encoding="utf-8")
+    except (OSError, UnicodeError) as exc:
+        print(str(exc), file=sys.stderr)
+        return EXIT_USAGE
+    refs = find_scripture_refs(text, versification=args.versification)
+    if args.format == "json":
+        payload = [
+            {
+                "raw": ref.raw,
+                "book": ref.book,
+                "line": ref.line,
+                "column": ref.column,
+                "valid": ref.valid,
+                "osis": ref.to_osis(),
+                "usfm": ref.to_usfm(),
+                "versification": ref.versification,
+            }
+            for ref in refs
+        ]
+        rendered = json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
+    elif args.format == "osis":
+        rendered = "".join(ref.to_osis() + "\n" for ref in refs)
+    else:
+        rendered = "".join(ref.to_usfm() + "\n" for ref in refs)
+    if args.output is not None:
+        args.output.write_text(rendered, encoding="utf-8")
+    else:
+        write_stdout(rendered)
+    return EXIT_OK
+
+
+def _cmd_doctor(args: argparse.Namespace) -> int:
+    checks: list[dict] = []
+
+    def add(name: str, ok: bool, detail: str) -> None:
+        checks.append({"name": name, "ok": ok, "detail": detail})
+
+    add("python", True, sys.version.split()[0])
+    add("version", bool(__version__), __version__)
+    try:
+        import importlib.metadata as importlib_metadata
+
+        import jsonschema  # type: ignore[import-untyped]  # noqa: F401
+
+        add("jsonschema", True, importlib_metadata.version("jsonschema"))
+    except ImportError:
+        add("jsonschema", False, "not installed; OSF validation fails closed")
+    except importlib_metadata.PackageNotFoundError:
+        add("jsonschema", True, "installed")
+    try:
+        schema = load_osf_schema()
+        add("osf-schema", schema.get("$schema", "").endswith("2020-12/schema"), str(schema.get("$id", "")))
+    except (OSError, json.JSONDecodeError, UnicodeError) as exc:
+        add("osf-schema", False, str(exc))
+    snapshot = load_offline_snapshot()
+    add("sefaria-snapshot", bool(snapshot), f"{len(snapshot)} entries")
+    add("profiles", len(PROFILES) >= 5, ", ".join(sorted(PROFILES)))
+    protocanon = [book for book in BOOKS if book.testament in {"ot", "nt"}]
+    missing_usfm = [book.name for book in protocanon if not book.usfm]
+    add(
+        "usfm",
+        len(USFM_CODE) == 66 and not missing_usfm,
+        f"{len(USFM_CODE)} protocanonical codes",
+    )
+    try:
+        jcs_self_check()
+        add("rfc8785", True, "32.0, -0.0, 1e-7, and 1e16 match")
+    except JcsError as exc:
+        add("rfc8785", False, str(exc))
+    needed = {"SV504", "SV404", "SV603", "SV604", "SV605", "SV606"}
+    add("diagnostics", needed <= set(DIAGNOSTICS), " ".join(sorted(needed)))
+    ok = all(item["ok"] for item in checks)
+    if args.format == "json":
+        write_stdout(json.dumps({"ok": ok, "checks": checks}, indent=2, ensure_ascii=False) + "\n")
+    else:
+        for item in checks:
+            mark = "ok" if item["ok"] else "fail"
+            print(f"{mark:4} {item['name']}: {item['detail']}")
+    return EXIT_OK if ok else EXIT_ERRORS
+
+
+def _cmd_mcp(args: argparse.Namespace) -> int:
+    from scripture_verify.mcp_server import main as mcp_main
+    from scripture_verify.mcp_server import set_allow_dirs
+
+    set_allow_dirs(list(args.allow_dir) if args.allow_dir else [Path.cwd()])
+    return mcp_main()
 
 
 def _cmd_profiles(args: argparse.Namespace) -> int:
@@ -297,7 +575,8 @@ def _cmd_profiles(args: argparse.Namespace) -> int:
 def main(argv: list[str] | None = None) -> int:
     configure_utf8_stdio()
     parser = build_parser()
-    args = parser.parse_args(argv)
+    raw = list(sys.argv[1:] if argv is None else argv)
+    args = parser.parse_args(_normalize_argv(raw))
     if args.command == "audit":
         return _cmd_audit(args)
     if args.command == "compliance":
@@ -306,6 +585,12 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_sefaria(args)
     if args.command == "osf":
         return _cmd_osf(args)
+    if args.command == "refs":
+        return _cmd_refs(args)
+    if args.command == "doctor":
+        return _cmd_doctor(args)
+    if args.command == "mcp":
+        return _cmd_mcp(args)
     if args.command == "profiles":
         return _cmd_profiles(args)
     parser.error(f"unknown command {args.command}")

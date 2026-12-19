@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
+import re
+from pathlib import Path
 
 from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
 
-from scripture_verify.diagnostics import DIAGNOSTICS
-from scripture_verify.models import ERROR, INFO, WARNING, AuditReport
+from scripture_verify.diagnostics import DIAGNOSTICS, DiagnosticRule
+from scripture_verify.models import ERROR, INFO, WARNING, AuditReport, Finding
 from scripture_verify.textutil import write_stdout
 from scripture_verify.version import __version__
 
@@ -31,32 +34,88 @@ def render_json(report: AuditReport) -> str:
     return json.dumps(report.to_dict(), indent=2, ensure_ascii=False) + "\n"
 
 
-def render_sarif(report: AuditReport) -> str:
-    """Render an AuditReport as valid SARIF 2.1.0 JSON for GitHub Code Scanning."""
-    rules = [
-        {
-            "id": rule.code,
-            "name": rule.name,
-            "shortDescription": {"text": rule.short_description},
-            "defaultConfiguration": {"level": rule.default_level},
-            "properties": {"category": rule.category},
-        }
-        for rule in DIAGNOSTICS.values()
+def _rule_texts(rule: DiagnosticRule) -> tuple[str, str]:
+    full = rule.full_description or rule.short_description
+    help_text = rule.help_text or (
+        f"{rule.code} ({rule.name}) is reported at {rule.default_level} "
+        f"in the {rule.category} category. {rule.short_description}"
+    )
+    return full, help_text
+
+
+def _repository_uri(path: str) -> str:
+    """Repository-relative POSIX path. Absolute paths outside the cwd keep a POSIX tail."""
+
+    candidate = Path(path)
+    try:
+        relative = candidate.resolve().relative_to(Path.cwd().resolve())
+        return relative.as_posix()
+    except (OSError, ValueError):
+        text = candidate.as_posix()
+        if len(text) >= 2 and text[1] == ":":
+            text = text[2:]
+        return text.lstrip("/") or candidate.name
+
+
+def _normalized_ref(finding: Finding) -> str:
+    source = finding.ref or finding.message or ""
+    return re.sub(r"\s+", " ", source.strip().lower())
+
+
+def render_sarif(report: AuditReport, *, verbose: bool = False) -> str:
+    """Render an AuditReport as valid SARIF 2.1.0 JSON for GitHub Code Scanning.
+
+    Informational notes are omitted unless ``verbose`` is set. Result URIs are
+    repository-relative POSIX paths with ``uriBaseId`` ``%SRCROOT%``.
+    """
+    rules = []
+    for rule in DIAGNOSTICS.values():
+        full, help_text = _rule_texts(rule)
+        level = rule.default_level if rule.default_level in {"error", "warning", "note"} else "warning"
+        rules.append(
+            {
+                "id": rule.code,
+                "name": rule.name,
+                "shortDescription": {"text": rule.short_description},
+                "fullDescription": {"text": full},
+                "help": {"text": help_text},
+                "defaultConfiguration": {"level": level},
+                "properties": {"category": rule.category},
+            }
+        )
+    visible = [
+        finding
+        for finding in report.findings
+        if verbose or finding.severity != INFO
     ]
+    seen: dict[tuple[str, str], int] = {}
     results = []
-    for finding in report.findings:
+    for finding in visible:
         rule_id = finding.code or "SV701"
+        normalized = _normalized_ref(finding)
+        key = (rule_id, normalized)
+        seen[key] = seen.get(key, 0) + 1
+        occurrence = seen[key]
+        fingerprint = hashlib.sha256(
+            f"{rule_id}\n{normalized}\n{occurrence}".encode("utf-8")
+        ).hexdigest()
         result: dict = {
             "ruleId": rule_id,
             "level": _SARIF_LEVEL.get(finding.severity, "note"),
             "message": {"text": finding.message},
+            "partialFingerprints": {"scriptureVerify/v1": fingerprint},
         }
         if finding.path:
-            region = {"startLine": finding.line} if finding.line and finding.line >= 1 else {"startLine": 1}
+            region: dict = {"startLine": finding.line if finding.line and finding.line >= 1 else 1}
+            if finding.column and finding.column >= 1:
+                region["startColumn"] = finding.column
             result["locations"] = [
                 {
                     "physicalLocation": {
-                        "artifactLocation": {"uri": finding.path},
+                        "artifactLocation": {
+                            "uri": _repository_uri(finding.path),
+                            "uriBaseId": "%SRCROOT%",
+                        },
                         "region": region,
                     }
                 }
@@ -74,6 +133,11 @@ def render_sarif(report: AuditReport) -> str:
                         "version": __version__,
                         "informationUri": "https://github.com/tinashesydney/scripture-verify",
                         "rules": rules,
+                    }
+                },
+                "originalUriBaseIds": {
+                    "%SRCROOT%": {
+                        "description": "Repository root for repository-relative result URIs.",
                     }
                 },
                 "results": results,
@@ -211,14 +275,35 @@ def render_text(report: AuditReport, *, verbose: bool = False, console: Console 
     )
 
 
-def emit_report(report: AuditReport, fmt: str, *, verbose: bool = False) -> None:
-    if fmt == "json":
-        write_stdout(render_json(report))
+def emit_report(
+    report: AuditReport,
+    fmt: str,
+    *,
+    verbose: bool = False,
+    output: Path | None = None,
+) -> None:
+    if fmt == "text" and output is None:
+        render_text(report, verbose=verbose)
         return
-    if fmt == "sarif":
-        write_stdout(render_sarif(report))
+    if fmt == "text":
+        import io
+
+        buffer = io.StringIO()
+        render_text(
+            report,
+            verbose=verbose,
+            console=Console(file=buffer, force_terminal=False, no_color=True, width=120),
+        )
+        text = buffer.getvalue()
+    elif fmt == "json":
+        text = render_json(report)
+    elif fmt == "sarif":
+        text = render_sarif(report, verbose=verbose)
+    elif fmt == "markdown":
+        text = render_markdown(report, verbose=verbose)
+    else:
+        text = render_markdown(report, verbose=verbose)
+    if output is not None:
+        output.write_text(text, encoding="utf-8")
         return
-    if fmt == "markdown":
-        write_stdout(render_markdown(report, verbose=verbose))
-        return
-    render_text(report, verbose=verbose)
+    write_stdout(text)

@@ -13,7 +13,7 @@ from scripture_verify.versification import (
     check_mt_versification,
     scheme_chapter_count,
 )
-from scripture_verify.textutil import line_number, mask_unsearchable
+from scripture_verify.textutil import column_number, line_number, mask_unsearchable
 
 _DASH = r"[\-\u2010-\u2015\u2212]"
 _VERSE_MARK = re.compile(
@@ -82,10 +82,53 @@ class ScriptureRef:
     open_ended: bool
     problems: tuple[str, ...]
     versification: str = "english"
+    column: int = 1
 
     @property
     def valid(self) -> bool:
         return not self.problems
+
+    def to_osis(self) -> str:
+        """OSIS reference, for example ``John.3.16`` or ``John.3.16-John.3.18``."""
+
+        return self._format_book(BY_NAME[self.book].osis, dotted=True)
+
+    def to_usfm(self) -> str:
+        """USFM reference, for example ``JHN 3:16`` or ``JHN 3:16-18``."""
+
+        return self._format_book(BY_NAME[self.book].usfm or self.book, dotted=False)
+
+    def _format_book(self, book_id: str, *, dotted: bool) -> str:
+        if not self.spans:
+            return self.raw
+        parts: list[str] = []
+        for span in self.spans:
+            parts.append(self._format_span(book_id, span, dotted=dotted))
+        return "; ".join(parts)
+
+    def _format_span(self, book_id: str, span: VerseSpan, *, dotted: bool) -> str:
+        if not self.explicit_verses:
+            if span.start_chapter == span.end_chapter:
+                if dotted:
+                    return f"{book_id}.{span.start_chapter}"
+                return f"{book_id} {span.start_chapter}"
+            if dotted:
+                return f"{book_id}.{span.start_chapter}-{book_id}.{span.end_chapter}"
+            return f"{book_id} {span.start_chapter}-{span.end_chapter}"
+        if dotted:
+            start = f"{book_id}.{span.start_chapter}.{span.start_verse}"
+            if span.start_chapter == span.end_chapter and span.start_verse == span.end_verse:
+                return start
+            end = f"{book_id}.{span.end_chapter}.{span.end_verse}"
+            return f"{start}-{end}"
+        if span.start_chapter == span.end_chapter and span.start_verse == span.end_verse:
+            return f"{book_id} {span.start_chapter}:{span.start_verse}"
+        if span.start_chapter == span.end_chapter:
+            return f"{book_id} {span.start_chapter}:{span.start_verse}-{span.end_verse}"
+        return (
+            f"{book_id} {span.start_chapter}:{span.start_verse}-"
+            f"{span.end_chapter}:{span.end_verse}"
+        )
 
 
 def _skip_ws(text: str, index: int) -> int:
@@ -413,6 +456,10 @@ def _orphan_book_number(text: str, match: re.Match[str]) -> bool:
     found = _ORPHAN_NUMBER.search(window)
     if not found:
         return False
+    # ``$`` matches before a trailing newline, so a verse number that ends the
+    # previous line is not a prefix of the next book (``Genesis 1:1`` / ``Exodus``).
+    if "\n" in window[found.end() :]:
+        return False
     number_at = start - (len(window) - found.start(1))
     if number_at > 0 and (text[number_at - 1].isdigit() or text[number_at - 1].isalpha()):
         return False
@@ -466,6 +513,7 @@ def _reference_from_match(
         open_ended=open_ended or warning_note,
         problems=hard,
         versification=resolved,
+        column=column_number(raw_source, match.start()),
     )
 
 
@@ -566,6 +614,7 @@ def scripture_findings(refs: list[ScriptureRef], path: str) -> list[Finding]:
                     message=problem,
                     path=path,
                     line=ref.line,
+                    column=ref.column,
                     ref=ref.raw,
                 )
             )
@@ -589,6 +638,7 @@ def scripture_findings(refs: list[ScriptureRef], path: str) -> list[Finding]:
                         message=mt_match.note,
                         path=path,
                         line=ref.line,
+                        column=ref.column,
                         ref=ref.raw,
                         details={"english_ref": mt_match.english_ref},
                     )
@@ -605,6 +655,7 @@ def scripture_findings(refs: list[ScriptureRef], path: str) -> list[Finding]:
                     ),
                     path=path,
                     line=ref.line,
+                    column=ref.column,
                     ref=ref.raw,
                 )
             )

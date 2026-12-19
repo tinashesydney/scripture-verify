@@ -1,0 +1,98 @@
+{
+  "algorithm": "rfc8785-jcs-sha256",
+  "vectors": [
+    {
+      "name": "float-32",
+      "value": {
+        "n": 32.0
+      },
+      "canonical": "{\"n\":32}",
+      "sha256": "8acabfd10d6f76d71fd047495ed80bfc6c414983d893baa8f64ddc0c6fd9d25b",
+      "note": "32.0 serializes as 32"
+    },
+    {
+      "name": "neg-zero",
+      "value": {
+        "n": -0.0
+      },
+      "canonical": "{\"n\":0}",
+      "sha256": "f3013f933b9fb80ab6d995e7ad9da36f683837ba1d81e950c943d40111eac2f0",
+      "note": "-0.0 serializes as 0"
+    },
+    {
+      "name": "tiny-1e-7",
+      "value": {
+        "n": 1e-07
+      },
+      "canonical": "{\"n\":1e-7}",
+      "sha256": "747d6d23b64d1b2d579adb832b44de31c91c875bbef7a8e397f5d183a746b54b",
+      "note": "1e-7 keeps exponent form"
+    },
+    {
+      "name": "large-1e16",
+      "value": {
+        "n": 1e+16
+      },
+      "canonical": "{\"n\":10000000000000000}",
+      "sha256": "eeaabeef190f1cc3c67e3f9fb3c801baa5703ab64870a35f3f0d404117cc5c0b",
+      "note": "1e16 is an integer digit string"
+    },
+    {
+      "name": "numeric-like-keys",
+      "value": {
+        "2": 1,
+        "10": 2
+      },
+      "canonical": "{\"10\":2,\"2\":1}",
+      "sha256": "cc0e4215ce9b47856142f2356851f02410d82609e64d037ee873afc483f703f6",
+      "note": "keys sort as strings, not numbers"
+    },
+    {
+      "name": "astral-keys",
+      "value": {
+        "a": 3,
+        "😀": 1,
+        "￿": 2
+      },
+      "canonical": "{\"a\":3,\"😀\":1,\"￿\":2}",
+      "sha256": "92a98ee3f7f8f30bd80c9d464a68ad47d46e0da2bc7da9c2b5a391e15fd1b4ff",
+      "note": "UTF-16 code unit order"
+    },
+    {
+      "name": "bundled-minimal-study",
+      "value": {
+        "osf_version": "1.0",
+        "id": "conformance-minimal",
+        "title": "Conformance minimal study",
+        "language": "en",
+        "sources": [
+          {
+            "id": "nasb",
+            "label": "NASB 2020",
+            "type": "scripture",
+            "license": "Permission"
+          }
+        ],
+        "rights": {
+          "scripture_translation": "NASB 2020",
+          "publisher_profile": "lockman-nasb",
+          "copyright_notice": "Scripture quotations taken from the NASB. Copyright by The Lockman Foundation.",
+          "license": "MIT"
+        },
+        "passages": [
+          {
+            "id": "gen-1-1",
+            "reference": "Genesis 1:1",
+            "book": "Genesis",
+            "text": "In the beginning."
+          }
+        ],
+        "word_studies": [],
+        "rabbinic_notes": []
+      },
+      "canonical": "{\"id\":\"conformance-minimal\",\"language\":\"en\",\"osf_version\":\"1.0\",\"passages\":[{\"book\":\"Genesis\",\"id\":\"gen-1-1\",\"reference\":\"Genesis 1:1\",\"text\":\"In the beginning.\"}],\"rabbinic_notes\":[],\"rights\":{\"copyright_notice\":\"Scripture quotations taken from the NASB. Copyright by The Lockman Foundation.\",\"license\":\"MIT\",\"publisher_profile\":\"lockman-nasb\",\"scripture_translation\":\"NASB 2020\"},\"sources\":[{\"id\":\"nasb\",\"label\":\"NASB 2020\",\"license\":\"Permission\",\"type\":\"scripture\"}],\"title\":\"Conformance minimal study\",\"word_studies\":[]}",
+      "sha256": "4be8f79f51bc327288c1b832e717eb6c5672ec34b9372a220a8a2ffc2b7e9282",
+      "note": "OSF study with content_hash and evidence removed"
+    }
+  ]
+}

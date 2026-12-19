@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 
 from scripture_verify.canon import BOOKS, BY_NAME
-from scripture_verify.models import ERROR, ComplianceReport, Finding
+from scripture_verify.models import ERROR, WARNING, ComplianceReport, Finding
 from scripture_verify.profiles import PublisherProfile, get_profile
 from scripture_verify.scripture import (
     ScriptureRef,
@@ -138,6 +138,7 @@ def check_compliance(
     max_percent: float | None = None,
     require_copyright: bool | None = None,
     profile: str | PublisherProfile | None = None,
+    versification: str = "auto",
 ) -> ComplianceReport:
     """Measure verse citations and the share of words inside marked quotations."""
 
@@ -163,7 +164,7 @@ def check_compliance(
         else (resolved_profile.require_copyright if resolved_profile else False)
     )
 
-    refs = find_scripture_refs(text)
+    refs = find_scripture_refs(text, versification=versification)
     valid = [ref for ref in refs if ref.valid]
     verse_occurrences = sum(occurrence_count(ref) for ref in valid)
     unique_keys = {key for ref in valid for key in iter_verse_keys(ref)}
@@ -283,6 +284,24 @@ def check_compliance(
                 message=f"No scripture copyright or permission notice was found{profile_label}.",
                 path=path,
                 details={"profile": resolved_profile.id if resolved_profile else None},
+            )
+        )
+    if resolved_profile is not None and resolved_profile.ai_requires_license:
+        findings.append(
+            Finding(
+                verifier="compliance",
+                severity=WARNING,
+                code="SV504",
+                message=(
+                    f"{resolved_profile.id} restricts AI/LLM use and requires express licensing. "
+                    f"{resolved_profile.ai_policy}"
+                ),
+                path=path,
+                details={
+                    "profile": resolved_profile.id,
+                    "advisory": True,
+                    "ai_policy": resolved_profile.ai_policy,
+                },
             )
         )
 

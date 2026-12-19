@@ -1,0 +1,7 @@
+{
+  "osf_version": "1.0",
+  "id": "conformance-surrogate",
+  "title": "Lone surrogate",
+  "passages": [{"id": "p", "reference": "Genesis 1:1", "book": "Genesis", "text": "\uD800"}],
+  "content_hash": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+}

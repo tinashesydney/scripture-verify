@@ -1,5 +1,7 @@
 # scripture-verify
 
+<!-- mcp-name: io.github.tinashesydney/scripture-verify -->
+
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](pyproject.toml)
 [![OSF v1](https://img.shields.io/badge/schema-OSF%20v1-1b5e4a.svg)](osf/v1/schema.json)
@@ -15,11 +17,20 @@
 | **[open-bible-magazine-builder](https://github.com/tinashesydney/open-bible-magazine-builder)** | Compiles Markdown study books to magazine-style A4 PDFs, checks compliance via `scripture-verify`, and exports OSF v1 JSON |
 | **[covenant-explorer](https://github.com/tinashesydney/covenant-explorer)** | Interactive web workspace that loads any OSF v1 JSON study (built-in, `?study=<https-url>`, or drag-and-drop) |
 
+## What's New in v2.3.0
+
+- **`SV504` is an advisory warning again.** Selecting `crossway-esv-2025` or `biblica-niv` (any profile with `ai_requires_license`) emits `SV504`. `--strict` still exits 0 when that advisory is the only warning. `--fail-on warning` fails on it; `--fail-on error` ignores warnings; `--fail-on never` exits 0.
+- **RFC 8785 content hashes.** `content_hash` is SHA-256 of the study with `content_hash` and `evidence` removed, serialized as RFC 8785 canonical JSON. `32.0` becomes `32`, `-0.0` becomes `0`, and non-portable integers or lone surrogates are `SV605`. A hash that still matches the pre-2.3.0 serializer is `SV606`, with the fix `scripture-verify osf hash --write PATH`. `osf validate` fails closed when `jsonschema` is missing.
+- **OSF lint and conformance.** `SV603` dangling id references, `SV604` duplicate ids, and the kit in `osf/v1/conformance/`.
+- **SARIF 2.1.0.** Repository-relative POSIX paths (`uriBaseId: "%SRCROOT%"`), rule `fullDescription` and `help`, columns when the verifier has them, and deterministic `partialFingerprints`. Notes are omitted unless `--verbose`. The GitHub Action installs the pinned action directory, passes inputs through the environment, writes SARIF with `--output`, and uploads with `github/codeql-action/upload-sarif@v4`.
+- **MCP.** `scripture-verify mcp` is the stdio server (`uvx scripture-verify mcp`). Tools return `structuredContent` plus an `outputSchema`. Unknown tool names are JSON-RPC `-32602`. `validate_osf_study.path` must be a `.json` file under `--allow-dir` (default: the working directory) and at most 5 MB.
+- **CLI.** Usage errors exit 3. `osf validate` accepts multiple files. `--output`, `--versification english|mt|auto`, and `<!-- scripture-verify: disable=SV103 -->`. `refs` prints OSIS, USFM, or JSON for all 66 protocanonical books. `sefaria lock` writes a lockfile; `audit --offline --lock FILE` reports `SV404` when a citation is missing. `doctor` checks the offline toolchain.
+
 ## What's New in v2.2.0
 
 - **Numbered-book continuations.** A citation such as `John 3:16; 1 John 4:1` keeps the second book. `John 3:16,18` and `John 3:16; 4:2` still continue inside John. `Song`, `Jon`, and `1 Thes` are recognized. `4 Ezra` is 2 Esdras, not Ezra.
 - **One versification resolver.** `english`, `mt`, and `auto` share parsing, validation, and verse expansion. Masoretic Joel 4, Malachi 3:19–24, the two-verse Psalm superscriptions, Jonah 2:11, and Isaiah 8:23 expand with MT chapter lengths. English Joel 3:21 stays valid.
-- **Publisher limits use exact ratios.** Word and verse shares are compared before rounding. Crossway ESV and Thomas Nelson NKJV breach a book only above 50% (Haggai 19/38 passes, 20/38 fails). Lockman NASB, Biblica NIV, and Tyndale NLT breach on a complete book (2 John 12/13 passes, 13/13 fails). A bare `ESV` or `copyright` is not a copyright notice, and a clean Crossway file does not emit `SV504`.
+- **Publisher limits use exact ratios.** Word and verse shares are compared before rounding. Crossway ESV and Thomas Nelson NKJV breach a book only above 50% (Haggai 19/38 passes, 20/38 fails). Lockman NASB, Biblica NIV, and Tyndale NLT breach on a complete book (2 John 12/13 passes, 13/13 fails). A bare `ESV` or `copyright` is not a copyright notice. A clean Crossway file emits advisory `SV504` and still exits 0 under `--strict`.
 - **Strong's and CLI.** Zero-padded tags normalize before the range and denylist checks (`G02717` is `G2717`; Hebrew bounds are `H1`–`H8674`). Malformed identifiers are `SV305`. `audit` accepts multiple files. HTTP 5xx Sefaria responses are not cached. JSON and MCP output stay UTF-8 when the process encoding is cp1252.
 
 ## What's New in v2.1.0
@@ -48,22 +59,37 @@ scripture-verify audit study.md --offline --profile crossway-esv-2025 --strict -
 # List built-in dated publisher quotation profiles
 scripture-verify profiles
 
-# Validate an Open Study Format (OSF v1) JSON study and its SHA-256 content_hash
+# Validate an Open Study Format (OSF v1) JSON study and its RFC 8785 content_hash
 scripture-verify osf validate study.osf.json --verify-hash
 
+# Rewrite a legacy content_hash
+scripture-verify osf hash --write study.osf.json
+
+# Print OSIS and USFM for citations in a file
+scripture-verify refs study.md --format osis
+
+# Lock Sefaria citations for offline CI, then fail closed on anything missing
+scripture-verify sefaria lock study.md -o sefaria.lock.json
+scripture-verify audit study.md --offline --lock sefaria.lock.json --strict
+
+# Offline diagnostics
+scripture-verify doctor
+
 # Run the read-only stdio MCP server
-scripture-verify-mcp
+scripture-verify mcp
 ```
 
 ## Stable Exit Codes
 
 | Code | Meaning |
 | --- | --- |
-| `0` | Pass |
-| `1` | Verification errors found (in `--strict`) |
-| `2` | Warnings found in `--strict` (no errors) |
+| `0` | Pass. Advisory `SV504` alone does not fail `--strict`. |
+| `1` | Verification errors found (`--strict`, or `--fail-on error` / `--fail-on warning`) |
+| `2` | Warnings found (`--strict`, excluding advisory `SV504`, or any warning with `--fail-on warning`) |
 | `3` | Usage error, missing path, invalid flag, or OSF schema error |
-| `4` | External source unavailable (offline cache miss or network failure) |
+| `4` | External source unavailable (offline cache miss or network failure) under `--strict` |
+
+`--fail-on never` exits 0 even when findings are present. Inline `<!-- scripture-verify: disable=SV103 -->` suppresses that code from the comment through the end of the file.
 
 ## License
 

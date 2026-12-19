@@ -6,12 +6,12 @@
     "url": "https://github.com/tinashesydney/scripture-verify",
     "source": "github"
   },
-  "version": "2.2.0",
+  "version": "2.3.0",
   "packages": [
     {
       "registryType": "pypi",
       "identifier": "scripture-verify",
-      "version": "2.2.0",
+      "version": "2.3.0",
       "transport": {
         "type": "stdio"
       },
@@ -19,7 +19,7 @@
       "packageArguments": [
         {
           "type": "positional",
-          "value": "scripture-verify-mcp"
+          "value": "mcp"
         }
       ]
     }

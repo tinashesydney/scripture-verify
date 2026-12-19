@@ -20,6 +20,7 @@ class Finding:
     message: str
     path: str | None = None
     line: int | None = None
+    column: int | None = None
     ref: str | None = None
     url: str | None = None
     details: dict = field(default_factory=dict)
@@ -33,6 +34,7 @@ class Finding:
             "message": self.message,
             "path": self.path,
             "line": self.line,
+            "column": self.column,
             "ref": self.ref,
             "url": self.url,
             "details": self.details,

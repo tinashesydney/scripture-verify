@@ -16,10 +16,11 @@ from scripture_verify.cache import ResultCache, cache_key
 from scripture_verify.canon import ALIAS_INDEX, BY_NAME, normalize_alias
 from scripture_verify.models import ERROR, INFO, WARNING, Finding
 from scripture_verify.scripture import ScriptureRef, parse_ref_at
-from scripture_verify.textutil import line_number, mask_unsearchable
+from scripture_verify.textutil import column_number, line_number, mask_unsearchable
 from scripture_verify.version import __version__
 
 API_ROOT = "https://www.sefaria.org"
+LOCK_FIX = "scripture-verify sefaria lock PATHS -o sefaria.lock.json"
 
 _SNAPSHOT_PATH = Path(__file__).resolve().parent / "data" / "sefaria_snapshot.json"
 _SNAPSHOT_CACHE: dict[str, dict] | None = None
@@ -351,9 +352,11 @@ class SefariaClient:
         fetch=None,
         sleep=time.sleep,
         monotonic=time.monotonic,
+        lock: dict[str, dict] | None = None,
     ) -> None:
         self.cache = cache
         self.offline = offline
+        self.lock = lock
         self.timeout = timeout
         self.min_interval = min_interval
         self._sleep = sleep
@@ -392,6 +395,32 @@ class SefariaClient:
         for item in [query, *(alternates or [])]:
             if item and item not in candidates:
                 candidates.append(item)
+        if self.lock is not None:
+            locked = None
+            for item in candidates:
+                hit = self.lock.get(cache_key(item))
+                if hit and str(hit.get("status")) in {"verified", "not_found"}:
+                    locked = hit
+                    break
+            if locked is not None:
+                return LookupResult(
+                    query=query,
+                    status=str(locked.get("status")),
+                    canonical=locked.get("canonical"),
+                    url=locked.get("url"),
+                    snippet=locked.get("snippet"),
+                    message=str(locked.get("message") or ""),
+                    language=locked.get("language"),
+                    cached=True,
+                )
+            if self.offline:
+                return LookupResult(
+                    query=query,
+                    status="not_in_lock",
+                    message=(
+                        f"{query} is missing from the Sefaria lockfile. Fix: {LOCK_FIX}"
+                    ),
+                )
         if self.cache is not None:
             for item in candidates:
                 cached = self.cache.get(cache_key(item))
@@ -824,6 +853,7 @@ def check_sefaria(text: str, path: str, client: SefariaClient) -> list[Finding]:
                     message=hit.local_error,
                     path=path,
                     line=hit.line,
+                    column=column_number(text, hit.start),
                     ref=hit.raw,
                     details={"kind": hit.kind, "query": hit.query},
                 )
@@ -836,6 +866,9 @@ def check_sefaria(text: str, path: str, client: SefariaClient) -> list[Finding]:
         elif result.status == "not_found":
             severity = ERROR
             code = "SV401"
+        elif result.status == "not_in_lock":
+            severity = WARNING
+            code = "SV404"
         else:
             severity = WARNING
             code = "SV403"
@@ -847,6 +880,7 @@ def check_sefaria(text: str, path: str, client: SefariaClient) -> list[Finding]:
                 message=result.message,
                 path=path,
                 line=hit.line,
+                column=column_number(text, hit.start),
                 ref=hit.raw,
                 url=result.url,
                 details={
@@ -860,3 +894,49 @@ def check_sefaria(text: str, path: str, client: SefariaClient) -> list[Finding]:
             )
         )
     return findings
+
+
+def load_sefaria_lock(path: Path) -> dict[str, dict]:
+    """Read a lockfile produced by ``scripture-verify sefaria lock``."""
+
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError, UnicodeError) as exc:
+        raise ValueError(f"Could not read Sefaria lockfile {path}: {exc}") from exc
+    if not isinstance(payload, dict):
+        raise ValueError(f"Sefaria lockfile {path} must be a JSON object.")
+    entries = payload.get("entries", payload)
+    if not isinstance(entries, dict):
+        raise ValueError(f"Sefaria lockfile {path} entries must be a JSON object.")
+    normalized: dict[str, dict] = {}
+    for key, value in entries.items():
+        if isinstance(value, dict):
+            normalized[cache_key(str(key))] = value
+    return normalized
+
+
+def build_sefaria_lock(paths: list[Path], client: SefariaClient) -> dict:
+    """Resolve rabbinic citations under ``paths`` and return a lockfile document."""
+
+    from scripture_verify.audit import iter_inputs
+
+    entries: dict[str, dict] = {}
+    files: list[Path] = []
+    for path in paths:
+        files.extend(iter_inputs(path))
+    if not files:
+        raise ValueError("No Markdown, text, or JSON files were found to lock.")
+    for item in files:
+        text = item.read_text(encoding="utf-8")
+        for hit in detect_rabbinic(text):
+            if hit.local_error:
+                continue
+            result = client.lookup(hit.query, list(hit.alternates))
+            if result.status != "verified":
+                continue
+            entries[cache_key(hit.query)] = result.to_cache()
+    return {
+        "version": 1,
+        "generator": f"scripture-verify/{__version__}",
+        "entries": entries,
+    }

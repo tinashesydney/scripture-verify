@@ -30,6 +30,13 @@ def line_number(text: str, index: int) -> int:
     return text.count("\n", 0, index) + 1
 
 
+def column_number(text: str, index: int) -> int:
+    """1-based column of ``index``, counting Unicode code points on that line."""
+
+    line_start = text.rfind("\n", 0, index) + 1
+    return index - line_start + 1
+
+
 def configure_utf8_stdio() -> None:
     """Make stdout and stderr UTF-8 so JSON survives PYTHONIOENCODING=cp1252."""
 
