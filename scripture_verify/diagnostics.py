@@ -254,6 +254,19 @@ DIAGNOSTICS: dict[str, DiagnosticRule] = {
         ),
         fix_hint="Normalize the text to Unicode NFC before publishing the study.",
     ),
+    "SV608": DiagnosticRule(
+        code="SV608",
+        name="OsfAttestationStrongerThanDerived",
+        short_description="OSF evidence attests a stronger verification result than this run derived.",
+        default_level="warning",
+        category="attestation",
+        help_text=(
+            "evidence.dimensions is the file's claim. osf verify derives each dimension "
+            "from passages, Strong's steps, and rabbinic citations. A claim of pass is "
+            "stronger than warn, not_checked, or fail."
+        ),
+        fix_hint="Re-run `scripture-verify osf verify PATH --offline` and copy the derived dimensions into evidence.dimensions.",
+    ),
     "SV701": DiagnosticRule(
         code="SV701",
         name="InputAuditNotice",
@@ -262,7 +275,56 @@ DIAGNOSTICS: dict[str, DiagnosticRule] = {
         category="audit",
         fix_hint="Pass a readable Markdown, text, or JSON file inside the audit size and file-count budgets.",
     ),
+    "SV702": DiagnosticRule(
+        code="SV702",
+        name="UnusedOrUnknownSuppression",
+        short_description="An inline suppression names an unknown code or does not match a finding.",
+        default_level="warning",
+        category="audit",
+        help_text=(
+            "<!-- scripture-verify: disable=CODE --> suppresses that code from the comment "
+            "through the end of the file. The code must be a known diagnostic, and at least "
+            "one finding of that code must fall in the disabled region."
+        ),
+        fix_hint="Remove the comment or name a diagnostic code that this file actually reports.",
+    ),
 }
+
+
+def _fill_help(rule: DiagnosticRule) -> DiagnosticRule:
+    if rule.help_text:
+        return rule
+    text = rule.short_description
+    if rule.fix_hint:
+        text = f"{text} {rule.fix_hint}"
+    return DiagnosticRule(
+        code=rule.code,
+        name=rule.name,
+        short_description=rule.short_description,
+        default_level=rule.default_level,
+        category=rule.category,
+        full_description=rule.full_description,
+        help_text=text,
+        fix_hint=rule.fix_hint,
+    )
+
+
+DIAGNOSTICS = {code: _fill_help(rule) for code, rule in DIAGNOSTICS.items()}
+
+
+def emitted_severity(code: str) -> str:
+    """Runtime severity for a catalogue level. Notes are emitted as info."""
+
+    rule = DIAGNOSTICS.get(code)
+    if rule is None:
+        return "warning"
+    if rule.default_level == "note":
+        return "info"
+    return rule.default_level
+
+
+def help_uri(code: str) -> str:
+    return f"https://github.com/tinashesydney/scripture-verify#{code}"
 
 
 def get_rule(code: str) -> DiagnosticRule | None:
@@ -270,7 +332,8 @@ def get_rule(code: str) -> DiagnosticRule | None:
 
 
 REFERENCE_ERROR_CODES = frozenset({"SV101", "SV102", "SV401"})
-LEXICAL_ERROR_CODES = frozenset({"SV301", "SV302", "SV304", "SV305"})
+LEXICAL_ERROR_CODES = frozenset({"SV301", "SV304", "SV305"})
+LEXICAL_WARNING_CODES = frozenset({"SV302"})
 PERMISSION_ERROR_CODES = frozenset({"SV501", "SV502", "SV503", "SV505"})
 PERMISSION_WARNING_CODES = frozenset({"SV504"})
 # SV504 is emitted, but `--strict` treats it as an advisory and does not fail the run on it alone.

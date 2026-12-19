@@ -32,15 +32,17 @@ def test_manifest_matches_fixture_files_and_outcomes():
     for item in manifest["fixtures"]:
         assert {"path", "outcome", "code", "severity"} <= set(item)
         report = validate_osf_file(CONFORMANCE / item["path"], verify_hash=True)
+        if item["outcome"] == "pass":
+            assert report.error_count == 0
+            assert not any(finding.severity == "error" for finding in report.findings)
+            continue
         matched = [
             finding
             for finding in report.findings
             if finding.code == item["code"] and finding.severity == item["severity"]
         ]
         assert matched, item["path"]
-        if item["outcome"] == "pass":
-            assert report.error_count == 0
-        elif item["outcome"] == "warn":
+        if item["outcome"] == "warn":
             assert report.error_count == 0
         else:
             assert item["outcome"] == "fail"

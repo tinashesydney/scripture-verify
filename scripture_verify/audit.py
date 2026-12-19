@@ -12,6 +12,7 @@ from scripture_verify.compliance import check_compliance
 from scripture_verify.diagnostics import (
     DIAGNOSTICS,
     LEXICAL_ERROR_CODES,
+    LEXICAL_WARNING_CODES,
     PERMISSION_ERROR_CODES,
     PERMISSION_WARNING_CODES,
     REFERENCE_ERROR_CODES,
@@ -19,7 +20,7 @@ from scripture_verify.diagnostics import (
 from scripture_verify.models import WARNING, AuditReport, Finding, default_dimensions
 from scripture_verify.sefaria import SefariaClient, check_sefaria, load_sefaria_lock
 from scripture_verify.strongs import check_strongs, load_lexicon
-from scripture_verify.suppress import partition_suppressions
+from scripture_verify.suppress import partition_suppressions, suppression_diagnostics
 
 TEXT_SUFFIXES = {".md", ".markdown", ".txt", ".text", ".json"}
 SKIP_DIRS = {
@@ -143,7 +144,7 @@ def _count_dimensions(findings: list[Finding], field: str, counts: dict[str, dic
         counts[rule.category][field] += 1
 
 
-def verification_dimensions(
+def derive_dimensions(
     findings: list[Finding],
     *,
     scripture: bool = True,
@@ -196,7 +197,17 @@ def verification_dimensions(
             for finding in findings
             if finding.severity == "error" and finding.code in LEXICAL_ERROR_CODES
         ]
-        dims["lexical_occurrence"] = "fail" if lex_errors else "pass"
+        lex_warns = [
+            finding
+            for finding in findings
+            if finding.severity == "warning" and finding.code in LEXICAL_WARNING_CODES
+        ]
+        if lex_errors:
+            dims["lexical_occurrence"] = "fail"
+        elif lex_warns:
+            dims["lexical_occurrence"] = "warn"
+        else:
+            dims["lexical_occurrence"] = "pass"
 
     if sefaria:
         verified = any(finding.code == "SV402" for finding in findings)
@@ -211,8 +222,11 @@ def verification_dimensions(
     return dims
 
 
+verification_dimensions = derive_dimensions
+
+
 def _compute_dimensions(findings: list[Finding], options: AuditOptions) -> dict[str, str]:
-    return verification_dimensions(
+    return derive_dimensions(
         findings,
         scripture=options.scripture,
         sefaria=options.sefaria,
@@ -356,6 +370,7 @@ def audit_paths(paths: list[Path], options: AuditOptions | None = None) -> Audit
         if options.strongs and lexicon is not None:
             produced.extend(check_strongs(text, label, lexicon))
         file_active, file_suppressed = partition_suppressions(produced, text)
+        file_active.extend(suppression_diagnostics(text, produced, label))
         if compliance is not None:
             active_ids = {id(item) for item in file_active}
             compliance.findings = [item for item in compliance.findings if id(item) in active_ids]

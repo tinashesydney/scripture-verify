@@ -167,7 +167,7 @@ def test_clean_crossway_strict_exits_zero(tmp_path: Path, capsys):
 
 def test_json_stdout_is_utf8_when_encoding_is_cp1252(tmp_path: Path, monkeypatch):
     doc = tmp_path / "note.md"
-    doc.write_text("hesed (H2617)\n", encoding="utf-8")
+    doc.write_text("covenant (H2617)\n", encoding="utf-8")
     buffer = io.BytesIO()
     wrapper = io.TextIOWrapper(buffer, encoding="cp1252", errors="strict")
     monkeypatch.setattr(sys, "stdout", wrapper)
@@ -186,7 +186,8 @@ def test_json_stdout_is_utf8_when_encoding_is_cp1252(tmp_path: Path, monkeypatch
     wrapper.flush()
     text = buffer.getvalue().decode("utf-8")
     payload = json.loads(text)
-    assert any(finding["code"] == "SV302" for finding in payload["findings"])
+    glosses = [finding for finding in payload["findings"] if finding["code"] == "SV302"]
+    assert glosses and glosses[0]["severity"] == "warning"
     assert "חֵסֵד" in text
 
 

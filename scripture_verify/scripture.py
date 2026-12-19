@@ -433,6 +433,13 @@ def _reject_ambiguous(text: str, book: Book, start: int, end: int, explicit: boo
     return False
 
 
+def _lxx_marked(text: str, end: int) -> bool:
+    """True when the citation is explicitly labeled as Septuagint numbering."""
+
+    window = text[end : end + 32]
+    return re.match(r"[ \t]*(?:LXX|Septuagint)\b", window, re.IGNORECASE) is not None
+
+
 def _looks_like_url(text: str, start: int) -> bool:
     window = text[max(0, start - 12) : start].lower()
     return "http" in window or "://" in window or window.endswith("/")
@@ -513,6 +520,9 @@ def _reference_from_match(
     problems.extend(bounds)
     # Drop the chapter-level f/ff note from hard problems; it is a warning via open flag.
     hard = tuple(problem for problem in problems if not problem.startswith("f/ff"))
+    # "Jeremiah 38:31 LXX" is Septuagint numbering, not an English bounds error.
+    if _lxx_marked(raw_source, end):
+        hard = tuple(problem for problem in hard if "reversed" in problem)
     warning_note = any(problem.startswith("f/ff") for problem in problems)
     spans = tuple(
         VerseSpan(start_chapter, start_verse, end_chapter, end_verse)

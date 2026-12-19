@@ -15,7 +15,7 @@ from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
 
-from scripture_verify.diagnostics import DIAGNOSTICS, DiagnosticRule
+from scripture_verify.diagnostics import DIAGNOSTICS, DiagnosticRule, help_uri
 from scripture_verify.models import ERROR, INFO, WARNING, AuditReport, Finding
 from scripture_verify.textutil import write_stdout
 from scripture_verify.version import __version__
@@ -124,6 +124,7 @@ def render_sarif(report: AuditReport, *, verbose: bool = False) -> str:
                 "shortDescription": {"text": rule.short_description},
                 "fullDescription": {"text": full},
                 "help": {"text": help_text},
+                "helpUri": help_uri(rule.code),
                 "defaultConfiguration": {"level": level},
                 "properties": {"category": rule.category},
             }

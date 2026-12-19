@@ -24,6 +24,7 @@
 - **Observed and effective dimensions.** Suppression is applied after the observed score. A suppressed `SV101` does not turn the observed `reference_exists` dimension into `pass`. `source_availability` stays `not_checked` when nothing was looked up, including an `SV404` lock miss with no snapshot hit. SARIF results carry in-source `suppressions`.
 - **OSF conformance.** `osf/v1/conformance/expected.json` records schema, semantic, hash, and integrity results. The schema adds DoS ceilings and `date-time`, `uri`, and SHA-256 patterns without rejecting builder extension fields. Non-NFC strings are warning `SV607`.
 - **Fix hints and project config.** Every `SV101`–`SV607` rule has a `fix_hint`. `scripture-verify explain CODE` prints it. `[tool.scripture-verify]` in `pyproject.toml` or `.scripture-verify.toml` supplies defaults that CLI flags override. Third-party Actions are pinned to commit SHAs and Dependabot watches them weekly.
+- **`osf verify` and stricter JSON.** `scripture-verify osf verify PATH --offline` checks passage references, Strong's steps, and rabbinic citations, then returns derived dimensions with JSON Pointers. `SV608` warns when `evidence.dimensions` claims a stronger result. A leading UTF-8 BOM is ignored. Duplicate keys in one object are rejected. Schema patterns use ASCII classes and an absolute end anchor, matching Ajv. Unknown or unused inline suppressions are `SV702`. `SV302` warns on a gloss mismatch and is not a success note. `SV601` is only a schema error.
 
 ## What's New in v2.4.0
 

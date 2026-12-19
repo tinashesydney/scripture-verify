@@ -97,29 +97,44 @@ def _serialize_number(value: int | float) -> str:
     return _es6_number(float(value))
 
 
+_STRING_ESCAPES = {
+    '"': '\\"',
+    "\\": "\\\\",
+    "\b": "\\b",
+    "\f": "\\f",
+    "\n": "\\n",
+    "\r": "\\r",
+    "\t": "\\t",
+}
+
+
 def _serialize_string(value: str) -> str:
-    _reject_surrogates(value)
-    pieces = ['"']
-    for char in value:
+    """Escape one JSON string.
+
+    Clean strings are wrapped in one slice. Characters that need escaping are
+    copied in runs so a long study is not appended one code point at a time.
+    The escapes match the previous per-character serializer, including
+    lowercase ``\\u00xx`` for the remaining C0 controls.
+    """
+
+    pieces: list[str] = ['"']
+    start = 0
+    length = len(value)
+    for index, char in enumerate(value):
         code = ord(char)
-        if char == '"':
-            pieces.append('\\"')
-        elif char == "\\":
-            pieces.append("\\\\")
-        elif char == "\b":
-            pieces.append("\\b")
-        elif char == "\f":
-            pieces.append("\\f")
-        elif char == "\n":
-            pieces.append("\\n")
-        elif char == "\r":
-            pieces.append("\\r")
-        elif char == "\t":
-            pieces.append("\\t")
-        elif code < 0x20:
-            pieces.append(f"\\u{code:04x}")
-        else:
-            pieces.append(char)
+        if 0xD800 <= code <= 0xDFFF:
+            raise JcsError("lone UTF-16 surrogate is not portable JSON")
+        escaped = _STRING_ESCAPES.get(char)
+        if escaped is None and code >= 0x20:
+            continue
+        if index > start:
+            pieces.append(value[start:index])
+        pieces.append(escaped if escaped is not None else f"\\u{code:04x}")
+        start = index + 1
+    if start < length:
+        pieces.append(value[start:])
+    elif start == 0 and length:
+        return '"' + value + '"'
     pieces.append('"')
     return "".join(pieces)
 

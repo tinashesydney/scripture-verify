@@ -10,7 +10,8 @@ from __future__ import annotations
 import bisect
 import re
 
-from scripture_verify.models import Finding
+from scripture_verify.diagnostics import get_rule
+from scripture_verify.models import WARNING, Finding
 
 _DISABLE = re.compile(
     r"<!--\s*scripture-verify:\s*disable=([A-Za-z0-9,\s]+?)\s*-->",
@@ -90,6 +91,41 @@ def partition_suppressions(findings: list[Finding], text: str) -> tuple[list[Fin
             )
         )
     return active, suppressed
+
+
+def suppression_diagnostics(text: str, findings: list[Finding], path: str) -> list[Finding]:
+    """Warn when a disable comment names an unknown code or matches nothing.
+
+    ``findings`` is the pre-suppression list. A code is used when some finding
+    of that code sits on or after the comment.
+    """
+
+    disabled = disabled_codes(text)
+    if not disabled:
+        return []
+    notes: list[Finding] = []
+    for code, (line, comment) in sorted(disabled.items(), key=lambda item: (item[1][0], item[0])):
+        if get_rule(code) is None:
+            message = f"Unknown inline suppression code {code}."
+        elif any(
+            finding.code == code and (finding.line is None or finding.line >= line)
+            for finding in findings
+        ):
+            continue
+        else:
+            message = f"Inline suppression of {code} did not match a finding."
+        notes.append(
+            Finding(
+                verifier="suppress",
+                severity=WARNING,
+                code="SV702",
+                message=message,
+                path=path,
+                line=line,
+                details={"suppression_code": code, "justification": comment},
+            )
+        )
+    return notes
 
 
 def apply_suppressions(findings: list[Finding], text: str) -> list[Finding]:

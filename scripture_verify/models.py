@@ -131,6 +131,7 @@ class AuditReport:
     observed_dimensions: dict[str, str] | None = None
     effective_dimensions: dict[str, str] | None = None
     dimension_counts: dict[str, dict[str, int]] = field(default_factory=dict)
+    dimension_pointers: dict[str, list[str]] = field(default_factory=dict)
     suppressed_findings: list[Finding] = field(default_factory=list)
 
     def count(self, severity: str) -> int:
@@ -165,6 +166,10 @@ class AuditReport:
             "compliance": [item.to_dict() for item in self.compliance],
             "findings": [item.to_dict() for item in self.findings],
         }
+        if self.dimension_pointers:
+            payload["dimension_pointers"] = {
+                key: list(values) for key, values in self.dimension_pointers.items()
+            }
         if self.dimension_counts:
             payload["dimension_counts"] = {
                 key: {

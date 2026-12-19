@@ -17,7 +17,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from scripture_verify.audit import verification_dimensions
+from scripture_verify.audit import derive_dimensions
 from scripture_verify.compliance import check_compliance
 from scripture_verify.models import ERROR
 from scripture_verify.osf import (
@@ -29,7 +29,7 @@ from scripture_verify.osf import (
     validate_osf_data,
     validate_osf_file,
 )
-from scripture_verify.suppress import partition_suppressions
+from scripture_verify.suppress import partition_suppressions, suppression_diagnostics
 from scripture_verify.profiles import PROFILES, get_profile
 from scripture_verify.sefaria import SefariaClient, check_sefaria
 from scripture_verify.strongs import check_strongs, load_lexicon
@@ -291,10 +291,11 @@ def handle_tool_call(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         lex_findings = check_strongs(text, "<mcp>", load_lexicon())
         raw_findings = [*comp.findings, *sef_findings, *lex_findings]
         active, suppressed = partition_suppressions(raw_findings, text)
+        active.extend(suppression_diagnostics(text, raw_findings, "<mcp>"))
         active_ids = {id(finding) for finding in active}
         comp.findings = [finding for finding in comp.findings if id(finding) in active_ids]
-        observed = verification_dimensions(raw_findings, scripture=True, sefaria=True, strongs=True, offline=offline)
-        effective = verification_dimensions(active, scripture=True, sefaria=True, strongs=True, offline=offline)
+        observed = derive_dimensions(raw_findings, scripture=True, sefaria=True, strongs=True, offline=offline)
+        effective = derive_dimensions(active, scripture=True, sefaria=True, strongs=True, offline=offline)
         return {
             "dimensions": effective,
             "observed_dimensions": observed,
@@ -309,6 +310,11 @@ def handle_tool_call(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         profile_id = str(arguments.get("profile", "lockman-nasb"))
         prof = get_profile(profile_id)
         comp = check_compliance(text, "<mcp>", profile=prof)
+        raw_findings = list(comp.findings)
+        active, suppressed = partition_suppressions(raw_findings, text)
+        active.extend(suppression_diagnostics(text, raw_findings, "<mcp>"))
+        kept = {id(finding) for finding in active}
+        comp.findings = [finding for finding in raw_findings if id(finding) in kept]
         return {
             "profile": prof.to_dict(),
             "compliant": not (
@@ -318,7 +324,8 @@ def handle_tool_call(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
                 or comp.missing_copyright
             ),
             "report": comp.to_dict(),
-            "findings": [f.to_dict() for f in comp.findings],
+            "findings": [finding.to_dict() for finding in active],
+            "suppressed_findings": [finding.to_dict() for finding in suppressed],
         }
 
     if name == "validate_osf_study":
