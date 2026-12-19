@@ -26,7 +26,11 @@ classifiers = [
     "Topic :: Religion",
     "Topic :: Software Development :: Quality Assurance",
 ]
-dependencies = ["rich>=13", "jsonschema>=4.20"]
+dependencies = [
+    "rich>=13",
+    "jsonschema>=4.20",
+    "tomli>=2.0.1; python_version < '3.11'",
+]
 
 [project.optional-dependencies]
 mcp = ["mcp>=1.0"]

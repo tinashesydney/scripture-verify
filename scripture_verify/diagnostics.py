@@ -207,6 +207,14 @@ DIAGNOSTICS: dict[str, DiagnosticRule] = {
         short_description="OSF reference does not name an id in the collection that field expects.",
         default_level="error",
         category="schema",
+        help_text=(
+            "SV603 resolves each reference inside the collection that field declares. "
+            "topic_id and topic_ids look in topics, passage_ids in passages, "
+            "word_bridge_ids in word_studies, rabbinic_ids in rabbinic_notes, "
+            "parallel_ids in ancient_parallels, and location_ids in locations. "
+            "An id that exists only in a different collection is still dangling. "
+            "SV604 is a separate rule: it requires every id in the document to be unique."
+        ),
         fix_hint="Point the reference at an id in the collection that field expects, or add the missing entry.",
     ),
     "SV604": DiagnosticRule(
@@ -215,7 +223,17 @@ DIAGNOSTICS: dict[str, DiagnosticRule] = {
         short_description="OSF document contains the same id more than once.",
         default_level="error",
         category="schema",
-        fix_hint="Give one of the duplicate entries a new id; every id in an OSF document must be unique.",
+        help_text=(
+            "SV604 puts every id in one global namespace. That includes the study id, "
+            "ids on passages, topics, word studies, rabbinic notes, parallels, locations, "
+            "sources, and id fields inside extension objects. Two collections may not reuse "
+            "an id, and a passage may not reuse the study id. SV603 still checks that a "
+            "reference names an id in its own collection."
+        ),
+        fix_hint=(
+            "Give one of the duplicate entries a new id. The study id and every nested id "
+            "share one namespace, including ids on extension objects."
+        ),
     ),
     "SV605": DiagnosticRule(
         code="SV605",
@@ -261,11 +279,19 @@ DIAGNOSTICS: dict[str, DiagnosticRule] = {
         default_level="warning",
         category="attestation",
         help_text=(
-            "evidence.dimensions is the file's claim. osf verify derives each dimension "
-            "from passages, Strong's steps, and rabbinic citations. A claim of pass is "
-            "stronger than warn, not_checked, or fail."
+            "evidence.dimensions is the file's claim. osf verify derives reference_exists "
+            "from passage references and rabbinic citations, lexical_occurrence from "
+            "structured Strong's identifiers, and source_availability from Sefaria lookups. "
+            "permissions_status and quotation_match stay not_checked: an OSF document does "
+            "not carry the publication's quotation totals, so this command does not grade "
+            "publisher permissions. A claim of pass is stronger than warn, not_checked, or fail. "
+            "Update only the dimensions this run actually graded."
         ),
-        fix_hint="Re-run `scripture-verify osf verify PATH --offline` and copy the derived dimensions into evidence.dimensions.",
+        fix_hint=(
+            "Lower only the evidence.dimensions claims that this run showed are stronger "
+            "than the derived result. Leave a dimension unchanged when this run reports "
+            "not_checked; do not copy unchecked dimensions over evidence established elsewhere."
+        ),
     ),
     "SV701": DiagnosticRule(
         code="SV701",

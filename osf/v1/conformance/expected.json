@@ -50,6 +50,20 @@
       "outcome": "fail"
     },
     {
+      "path": "invalid/cross-collection-id.json",
+      "schema_valid": true,
+      "semantic_errors": [
+        "SV604"
+      ],
+      "json_pointers": [
+        "/ancient_parallels/0"
+      ],
+      "canonical_sha256": "b8e17d0db1b0f6431e82d642a5240e5e51e02858c2bffe6bfa7e30780e91e3b1",
+      "hash_status": "match",
+      "integrity_status": "duplicate",
+      "outcome": "fail"
+    },
+    {
       "path": "invalid/dangling-topic-id.json",
       "schema_valid": true,
       "semantic_errors": [
@@ -88,6 +102,18 @@
       "canonical_sha256": "daf26e2936ccea77b8b41e14a6b1d0c0879feda534b20cd70c767b4fb64900f4",
       "hash_status": "mismatch",
       "integrity_status": "duplicate",
+      "outcome": "fail"
+    },
+    {
+      "path": "invalid/empty-source-url.json",
+      "schema_valid": false,
+      "semantic_errors": [
+        "SV601"
+      ],
+      "json_pointers": [],
+      "canonical_sha256": "dbf6d6b3d498352d79eb2846664b459fe2ef7b30f3fb6ef1ffe6fa560eaff24c",
+      "hash_status": "match",
+      "integrity_status": "schema",
       "outcome": "fail"
     },
     {
@@ -207,6 +233,20 @@
       "canonical_sha256": "740f6bbfe1494c944163b41e6e7d69b1aad82305211145befdefdd999e0b92d7",
       "hash_status": "match",
       "integrity_status": "nonportable",
+      "outcome": "fail"
+    },
+    {
+      "path": "invalid/root-id-collision.json",
+      "schema_valid": true,
+      "semantic_errors": [
+        "SV604"
+      ],
+      "json_pointers": [
+        "/passages/0"
+      ],
+      "canonical_sha256": "fd01c889ecc70ac4de337de0121ae2c9cc300b184a12896a2ea6dc5df5449d73",
+      "hash_status": "match",
+      "integrity_status": "duplicate",
       "outcome": "fail"
     },
     {
@@ -449,6 +489,16 @@
       "semantic_errors": [],
       "json_pointers": [],
       "canonical_sha256": "92a98ee3f7f8f30bd80c9d464a68ad47d46e0da2bc7da9c2b5a391e15fd1b4ff",
+      "hash_status": "jcs",
+      "integrity_status": "jcs",
+      "outcome": "pass"
+    },
+    {
+      "path": "hash-vectors.json#utf16-bmp-astral",
+      "schema_valid": false,
+      "semantic_errors": [],
+      "json_pointers": [],
+      "canonical_sha256": "1224f1c78be540ed142bbb095c87ec7e5adc3d967001771c70a81ca0e4a6365d",
       "hash_status": "jcs",
       "integrity_status": "jcs",
       "outcome": "pass"

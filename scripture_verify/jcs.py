@@ -201,6 +201,12 @@ def jcs_self_check() -> None:
         "tiny": ({"n": 1e-7}, '{"n":1e-7}'),
         "large": ({"n": 1e16}, '{"n":10000000000000000}'),
         "numeric-keys": ({"2": 1, "10": 2}, '{"10":2,"2":1}'),
+        # U+10900 encodes as the UTF-16 surrogate pair D802 DD00, which sorts
+        # before the BMP character U+FB33. Code-point order is the reverse.
+        "utf16-bmp-astral": (
+            {"\ufb33": 1, "\U00010900": 2},
+            '{"\U00010900":2,"\ufb33":1}',
+        ),
     }
     for name, (payload, canonical) in expected.items():
         actual = canonical_dumps(payload)

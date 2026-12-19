@@ -59,6 +59,16 @@
       "note": "UTF-16 code unit order"
     },
     {
+      "name": "utf16-bmp-astral",
+      "value": {
+        "דּ": 1,
+        "𐤀": 2
+      },
+      "canonical": "{\"𐤀\":2,\"דּ\":1}",
+      "sha256": "1224f1c78be540ed142bbb095c87ec7e5adc3d967001771c70a81ca0e4a6365d",
+      "note": "U+10900 sorts before U+FB33 by UTF-16 code units"
+    },
+    {
       "name": "bundled-minimal-study",
       "value": {
         "osf_version": "1.0",

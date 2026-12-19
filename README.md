@@ -17,6 +17,20 @@
 | **[open-bible-magazine-builder](https://github.com/tinashesydney/open-bible-magazine-builder)** | Compiles Markdown study books to magazine-style A4 PDFs, checks compliance via `scripture-verify`, and exports OSF v1 JSON |
 | **[covenant-explorer](https://github.com/tinashesydney/covenant-explorer)** | Interactive web workspace that loads any OSF v1 JSON study (built-in, `?study=<https-url>`, or drag-and-drop) |
 
+## What's New in v3.0.0
+
+- **Safe `osf hash --write`.** The command validates the whole document, including `evidence`, encodes the rewrite, and checks the byte count before it opens the destination. Pretty JSON is used when it fits in 5,000,000 bytes; otherwise the compact form is used. The bytes are written to a temporary sibling and moved into place with the original file mode. A rejected rewrite, including a lone surrogate, a non-portable number, or a failed replace, leaves the original bytes and length unchanged. Repeating a successful rewrite produces the same bytes, and that file passes `osf validate --verify-hash`.
+- **`osf verify` uses the same structural gate as `osf validate`.** Missing fields, duplicate keys, malformed JSON, excess depth, dangling references, duplicate ids, non-portable numbers, and a content-hash mismatch are structural failures. They exit 3 even with `--fail-on never`. Citation results stay in the same report and still follow `--strict` and `--fail-on`.
+- **One exit code for OSF structure.** `osf validate`, `osf hash`, and `osf verify` exit 3 for `SV601` and `SV603`–`SV605`. `osf hash` exits 0 when it prints a digest, including when the only defect is a stale `content_hash` (`SV602`), because that command exists to compute the replacement. `--fail-on never` does not turn a structural failure or a failed rewrite into success.
+- **Evidence dimensions match the check that ran.** Passage parsing does not mark `permissions_status` as `pass`. Publisher permissions stay `not_checked` unless a manuscript compliance check ran. An empty directory produces no passing dimension. `SV608` tells you to lower only the claims this run actually graded.
+- **Structured Strong's identifiers.** An OSF `strong` field must match the whole token. `G100000`, `H123456`, `G27 17`, and an empty string fail. Zero-padding and the Greek denylist still apply. The same long digit runs are no longer ignored in prose.
+- **Project config cannot rewrite files or weaken an explicit `--strict`.** Values come from standard TOML (`tomllib`, or `tomli` on Python 3.10), so a `#` inside quotes is preserved. Unknown keys and invalid types are rejected. `write` is not a config key.
+- **MCP rejects duplicate JSON keys** on the stdio message, including a study submitted inline. File validation already rejected them.
+- **Optional URLs are omitted, not empty.** `source_url: ""` remains invalid. A URL containing a Unicode space that JavaScript treats as whitespace is rejected too. OSF v1 does not use JSON Schema `format`, so validation does not depend on `FormatChecker` or `rfc3986-validator`.
+- **Identifier namespaces.** `SV604` is one global id namespace, including the study id and extension objects. `SV603` still resolves each reference inside its own collection.
+- **RFC 8785 key order.** Object keys sort by UTF-16 code units, so U+10900 sorts before U+FB33. Whole-number floats outside ±(2^53−1), including `9007199254740992.0` and `1e20`, are `SV605`. `-0.0` still serializes as `0`, and the `1e16` JCS vector is unchanged.
+- **Release workflow.** A version tag builds and checks the distribution. Publishing runs only from a manual workflow dispatch. The build job's token can read contents and does not receive `actions: write`.
+
 ## What's New in v2.5.0
 
 - **GitHub Action argument order.** `action.yml` passes `--format`, `--no-cache`, `--profile`, `--offline`, `--strict`, and `--output` before the path, and puts `--` immediately in front of the path. A file named `-weird.md` is audited as a path, and `--format` is no longer swallowed as a filename.
@@ -69,7 +83,11 @@
 ## Quickstart
 
 ```bash
-pip install scripture-verify
+# Until the owner publishes the package index release, install from git.
+pip install "git+https://github.com/tinashesydney/scripture-verify.git"
+
+# After that owner publishes scripture-verify on PyPI:
+# pip install scripture-verify
 
 # Full offline audit with dated publisher profile and SARIF output
 scripture-verify audit study.md --offline --profile crossway-esv-2025 --strict --format sarif
@@ -101,13 +119,17 @@ scripture-verify mcp
 
 | Code | Meaning |
 | --- | --- |
-| `0` | Pass. Advisory `SV504` alone does not fail `--strict`. |
+| `0` | Pass. Advisory `SV504` alone does not fail `--strict`. `osf hash` also exits 0 when it prints a digest. |
 | `1` | Verification errors found (`--strict`, or `--fail-on error` / `--fail-on warning`) |
 | `2` | Warnings found (`--strict`, excluding advisory `SV504`, or any warning with `--fail-on warning`) |
-| `3` | Usage error, missing path, invalid flag, or OSF schema error |
+| `3` | Usage error, missing path, invalid flag, unreadable input, or OSF structural error (`SV601`, `SV603`, `SV604`, `SV605`; `osf validate --verify-hash` also uses 3 for `SV602`) |
 | `4` | External source unavailable (offline cache miss or network failure) under `--strict` |
 
-`--fail-on never` exits 0 even when findings are present. Inline `<!-- scripture-verify: disable=SV103 -->` suppresses that code from the comment through the end of the file.
+`osf validate`, `osf hash`, and `osf verify` agree on exit 3 for `SV601` and `SV603`–`SV605`. `osf hash` exits 0 for a document whose only problem is a stale or legacy content hash, and `osf hash --write` replaces that hash only when the rewritten file would pass `osf validate --verify-hash`.
+
+`--fail-on never` exits 0 when the report contains citation findings or warnings. It does not turn a structural OSF error, an unreadable file, or a failed `osf hash --write` into success. Inline `<!-- scripture-verify: disable=SV103 -->` suppresses that code from the comment through the end of the file.
+
+Optional URI fields such as `source_url` are omitted when there is no URL. `""`, whitespace, and `null` are rejected. `SV604` treats every `id` in the file, including the study id, as one namespace. `SV603` checks that a reference points at an id in the collection that field names.
 
 ## License
 
