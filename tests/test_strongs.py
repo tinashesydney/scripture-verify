@@ -165,6 +165,34 @@ def test_denied_strongs_fails_lexical_dimension(tmp_path: Path):
     assert report.dimensions["lexical_occurrence"] == "fail"
 
 
+def test_zero_padding_is_normalized_before_range_and_denylist():
+    denied = _strongs_errors("G02717")
+    assert len(denied) == 1
+    assert denied[0].code == "SV304"
+    assert denied[0].ref == "G2717"
+
+    padded = check_strongs("H0001", "t.md")
+    assert any(finding.ref == "H1" and finding.severity == "info" for finding in padded)
+    assert not any(finding.severity == "error" for finding in padded)
+
+
+@pytest.mark.parametrize("token", ["H0", "H8675", "H08675"])
+def test_hebrew_strongs_bounds(token):
+    errors = _strongs_errors(token)
+    assert len(errors) == 1
+    assert errors[0].code == "SV301"
+    assert "H1–H8674" in errors[0].message
+
+
+def test_malformed_strongs_is_sv305():
+    errors = _strongs_errors("G3056x")
+    assert len(errors) == 1
+    assert errors[0].code == "SV305"
+    assert errors[0].severity == "error"
+    signed = _strongs_errors("G-5")
+    assert signed[0].code == "SV305"
+
+
 def test_bad_extension_suffix(tmp_path: Path):
     path = tmp_path / "lexicon.txt"
     path.write_text("nope", encoding="utf-8")

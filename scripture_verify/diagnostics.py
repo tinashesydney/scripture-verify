@@ -81,6 +81,13 @@ DIAGNOSTICS: dict[str, DiagnosticRule] = {
         default_level="error",
         category="lexical_occurrence",
     ),
+    "SV305": DiagnosticRule(
+        code="SV305",
+        name="StrongsMalformed",
+        short_description="Strong's identifier is malformed and is not a canonical H or G number.",
+        default_level="error",
+        category="lexical_occurrence",
+    ),
     "SV401": DiagnosticRule(
         code="SV401",
         name="RabbinicCitationNotFound",
@@ -134,8 +141,9 @@ DIAGNOSTICS: dict[str, DiagnosticRule] = {
         code="SV505",
         name="PublisherBookQuotaExceeded",
         short_description=(
-            "Quotations from one Bible book are not under that profile's single-book cap "
-            "(less than 50% of the book's canonical verses)."
+            "Quotations from one Bible book breach that profile's single-book rule "
+            "(more than 50% for Crossway ESV and Thomas Nelson NKJV; a complete book "
+            "for Lockman NASB, Biblica NIV, and Tyndale NLT)."
         ),
         default_level="error",
         category="permissions_status",
@@ -166,3 +174,9 @@ DIAGNOSTICS: dict[str, DiagnosticRule] = {
 
 def get_rule(code: str) -> DiagnosticRule | None:
     return DIAGNOSTICS.get(code)
+
+
+REFERENCE_ERROR_CODES = frozenset({"SV101", "SV102", "SV401"})
+LEXICAL_ERROR_CODES = frozenset({"SV301", "SV302", "SV304", "SV305"})
+PERMISSION_ERROR_CODES = frozenset({"SV501", "SV502", "SV503", "SV505"})
+PERMISSION_WARNING_CODES = frozenset({"SV504"})

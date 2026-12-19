@@ -7,7 +7,12 @@ from dataclasses import dataclass
 
 from scripture_verify.canon import ALIAS_INDEX, BY_NAME, Book, alias_patterns, normalize_alias
 from scripture_verify.models import ERROR, INFO, WARNING, Finding
-from scripture_verify.versification import check_mt_versification, mt_chapter_length
+from scripture_verify.versification import (
+    Versification,
+    chapter_verse_count,
+    check_mt_versification,
+    scheme_chapter_count,
+)
 from scripture_verify.textutil import line_number, mask_unsearchable
 
 _DASH = r"[\-\u2010-\u2015\u2212]"
@@ -76,6 +81,7 @@ class ScriptureRef:
     chapter_range: bool
     open_ended: bool
     problems: tuple[str, ...]
+    versification: str = "english"
 
     @property
     def valid(self) -> bool:
@@ -134,12 +140,37 @@ def _apply_following(
     return (start_chapter, start_verse, end_chapter, end_verse), cursor, True, None
 
 
+def _chapter_span_length(book: Book, chapter: int, mode: Versification) -> int:
+    """Verse count used while a citation is still being parsed.
+
+    ``AUTO`` keeps an English chapter on the English table. A chapter that does
+    not exist in English (Joel 4) takes the MT length so the span can be
+    validated and expanded without an index error.
+    """
+
+    english = book.chapter_length(chapter)
+    if mode == Versification.MT:
+        return chapter_verse_count(book.name, chapter, english, Versification.MT) or 0
+    if mode == Versification.ENGLISH:
+        return english or 0
+    if english:
+        return english
+    return chapter_verse_count(book.name, chapter, None, Versification.MT) or 0
+
+
+def _book_starts_at(text: str, index: int) -> bool:
+    """True when a book name, including ``1 John``, begins at ``index``."""
+
+    return BOOK_RE.match(text, _skip_ws(text, index)) is not None
+
+
 def _parse_tail(
     text: str,
     index: int,
     book: Book,
     *,
     implicit_chapter: int | None,
+    mode: Versification,
 ) -> tuple[list[tuple[int, int, int, int]], int, bool, bool, bool, list[str]] | None:
     """Parse the numeric tail after a book name.
 
@@ -166,7 +197,7 @@ def _parse_tail(
     if implicit_chapter is not None and not _NUMBER.match(text, pos):
         marked = _VERSE_MARK.match(text, pos)
         if marked is None:
-            length = book.chapter_length(implicit_chapter) or 0
+            length = _chapter_span_length(book, implicit_chapter, mode)
             return [(implicit_chapter, 1, implicit_chapter, length)], pos, False, False, False, []
         verse = _verse_from_mark(marked)
         end_chapter, end_verse, pos = _read_range_end(text, marked.end(), implicit_chapter, verse)
@@ -188,6 +219,11 @@ def _parse_tail(
             if not separator:
                 break
             after = separator.end()
+            # Numbered books ("1 John", "2 Corinthians") start with a digit.
+            # A new book name ends this citation before that digit is read as
+            # another verse or chapter of the book already in hand.
+            if _book_starts_at(text, after):
+                break
             if not _NUMBER.match(text, _skip_ws(text, after)):
                 break
             pos = after
@@ -227,15 +263,12 @@ def _parse_tail(
             if range_match:
                 end_chapter = int(range_match.group(1))
                 cursor = range_match.end()
-                start_length = book.chapter_length(number) or 0
-                end_length = book.chapter_length(end_chapter) or 0
-                span = (number, 1, end_chapter, end_length if end_length else 0)
-                if start_length == 0:
-                    span = (number, 1, end_chapter, end_length)
+                end_length = _chapter_span_length(book, end_chapter, mode)
+                span = (number, 1, end_chapter, end_length)
                 chapter_range = True
                 context_chapter = end_chapter
             else:
-                length = book.chapter_length(number) or 0
+                length = _chapter_span_length(book, number, mode)
                 span = (number, 1, number, length)
                 context_chapter = number
             explicit_this = False
@@ -245,7 +278,7 @@ def _parse_tail(
         if opened:
             open_ended = True
             start_chapter, start_verse, end_chapter, end_verse = span
-            length = book.chapter_length(end_chapter) or end_verse
+            length = _chapter_span_length(book, end_chapter, mode) or end_verse
             span = (start_chapter, start_verse, end_chapter, length)
         spans.append(span)
         pos = cursor
@@ -258,41 +291,87 @@ def _parse_tail(
     return spans, pos, explicit_verses, chapter_range, open_ended, problems
 
 
-def _validate(book: Book, spans: list[tuple[int, int, int, int]]) -> list[str]:
+def _chapter_problem(book: Book, chapter: int, scheme: Versification) -> str | None:
+    last = scheme_chapter_count(book.name, len(book.chapters), scheme)
+    length = chapter_verse_count(book.name, chapter, book.chapter_length(chapter), scheme)
+    if chapter < 1 or chapter > last or not length:
+        return f"{book.name} {chapter} is outside {book.name} (chapters 1-{last})"
+    return None
+
+
+def _verse_problem(book: Book, chapter: int, verse: int, scheme: Versification) -> str | None:
+    length = chapter_verse_count(book.name, chapter, book.chapter_length(chapter), scheme) or 0
+    if verse < 1 or verse > length:
+        return f"{book.name} {chapter}:{verse} is outside chapter {chapter} (verses 1-{length})"
+    return None
+
+
+def _problems_for_scheme(
+    book: Book,
+    spans: list[tuple[int, int, int, int]],
+    scheme: Versification,
+) -> list[str]:
     problems: list[str] = []
-    last_chapter = len(book.chapters)
     for start_chapter, start_verse, end_chapter, end_verse in spans:
-        start_mt = check_mt_versification(book.name, start_chapter, start_verse, book.chapter_length(start_chapter))
-        end_mt = check_mt_versification(book.name, end_chapter, end_verse, book.chapter_length(end_chapter))
-        if (start_chapter < 1 or start_chapter > last_chapter) and start_mt is None:
-            problems.append(
-                f"{book.name} {start_chapter} is outside {book.name} (chapters 1-{last_chapter})"
-            )
+        start_chapter_problem = _chapter_problem(book, start_chapter, scheme)
+        if start_chapter_problem:
+            if start_chapter_problem not in problems:
+                problems.append(start_chapter_problem)
             continue
-        if (end_chapter < 1 or end_chapter > last_chapter) and end_mt is None:
-            problems.append(
-                f"{book.name} {end_chapter} is outside {book.name} (chapters 1-{last_chapter})"
-            )
-            continue
+        if (start_chapter, start_verse) != (end_chapter, end_verse):
+            end_chapter_problem = _chapter_problem(book, end_chapter, scheme)
+            if end_chapter_problem:
+                if end_chapter_problem not in problems:
+                    problems.append(end_chapter_problem)
+                continue
         if (end_chapter, end_verse) < (start_chapter, start_verse):
             problems.append(
                 f"{book.name} {start_chapter}:{start_verse}-{end_chapter}:{end_verse} is reversed"
             )
             continue
-        start_length = mt_chapter_length(book.name, start_chapter, book.chapter_length(start_chapter)) or 0
-        end_length = mt_chapter_length(book.name, end_chapter, book.chapter_length(end_chapter)) or 0
-        same_point = (start_chapter, start_verse) == (end_chapter, end_verse)
-        if start_verse < 1 or start_verse > start_length:
-            eng_len = book.chapter_length(start_chapter) or start_length
-            problems.append(
-                f"{book.name} {start_chapter}:{start_verse} is outside chapter {start_chapter} (verses 1-{eng_len})"
-            )
-        if not same_point and (end_verse < 1 or end_verse > end_length):
-            eng_len = book.chapter_length(end_chapter) or end_length
-            problems.append(
-                f"{book.name} {end_chapter}:{end_verse} is outside chapter {end_chapter} (verses 1-{eng_len})"
-            )
+        points = [(start_chapter, start_verse)]
+        if (start_chapter, start_verse) != (end_chapter, end_verse):
+            points.append((end_chapter, end_verse))
+        for chapter, verse in points:
+            verse_problem = _verse_problem(book, chapter, verse, scheme)
+            if verse_problem and verse_problem not in problems:
+                problems.append(verse_problem)
     return problems
+
+
+def _uses_mt_only_chapter(book: Book, spans: list[tuple[int, int, int, int]]) -> bool:
+    """True when a span reaches a chapter that exists in the MT and not in English."""
+
+    last = len(book.chapters)
+    for start_chapter, _start_verse, end_chapter, _end_verse in spans:
+        for chapter in (start_chapter, end_chapter):
+            if chapter <= last:
+                continue
+            if chapter_verse_count(book.name, chapter, None, Versification.MT):
+                return True
+    return False
+
+
+def _resolve_spans(
+    book: Book,
+    spans: list[tuple[int, int, int, int]],
+    mode: Versification,
+) -> tuple[str, list[str]]:
+    """Resolve ``AUTO`` and return ``(english|mt, problems)``."""
+
+    if mode == Versification.ENGLISH:
+        return Versification.ENGLISH.value, _problems_for_scheme(book, spans, Versification.ENGLISH)
+    if mode == Versification.MT:
+        return Versification.MT.value, _problems_for_scheme(book, spans, Versification.MT)
+    english_problems = _problems_for_scheme(book, spans, Versification.ENGLISH)
+    if not english_problems:
+        return Versification.ENGLISH.value, []
+    mt_problems = _problems_for_scheme(book, spans, Versification.MT)
+    if not mt_problems:
+        return Versification.MT.value, []
+    if _uses_mt_only_chapter(book, spans):
+        return Versification.MT.value, mt_problems
+    return Versification.ENGLISH.value, english_problems
 
 
 def _reject_ambiguous(text: str, book: Book, start: int, end: int, explicit: bool, chapter_range: bool) -> bool:
@@ -319,11 +398,38 @@ def _book_for_match(match: re.Match[str]) -> Book | None:
     return ALIAS_INDEX.get(normalize_alias(match.group(0)))
 
 
+_ORPHAN_NUMBER = re.compile(r"([1-9])[ \t]*$")
+
+
+def _orphan_book_number(text: str, match: re.Match[str]) -> bool:
+    """True when a leading numeral belongs to another book, or to none.
+
+    ``4 Ezra`` is 2 Esdras, not Ezra. ``5 Ezra`` is not a book this canon
+    knows, so the trailing ``Ezra`` must not be read on its own.
+    """
+
+    start = match.start()
+    window = text[max(0, start - 6) : start]
+    found = _ORPHAN_NUMBER.search(window)
+    if not found:
+        return False
+    number_at = start - (len(window) - found.start(1))
+    if number_at > 0 and (text[number_at - 1].isdigit() or text[number_at - 1].isalpha()):
+        return False
+    combined = normalize_alias(f"{found.group(1)} {match.group(0)}")
+    numbered = ALIAS_INDEX.get(combined)
+    current = _book_for_match(match)
+    if numbered is None or current is None:
+        return True
+    return numbered.name != current.name
+
+
 def _reference_from_match(
     text: str,
     match: re.Match[str],
     *,
     source: str | None = None,
+    mode: Versification = Versification.AUTO,
 ) -> ScriptureRef | None:
     book = _book_for_match(match)
     if book is None:
@@ -331,14 +437,15 @@ def _reference_from_match(
     raw_source = source if source is not None else text
     alias = match.group(0)
     implicit = 1 if book.single_chapter and re.search(r"\d\s*$", alias) else None
-    parsed = _parse_tail(text, match.end(), book, implicit_chapter=implicit)
+    parsed = _parse_tail(text, match.end(), book, implicit_chapter=implicit, mode=mode)
     if parsed is None:
         return None
     spans_raw, end, explicit, chapter_range, open_ended, notes = parsed
     if _reject_ambiguous(text, book, match.start(), end, explicit, chapter_range):
         return None
+    resolved, bounds = _resolve_spans(book, spans_raw, mode)
     problems = list(notes)
-    problems.extend(_validate(book, spans_raw))
+    problems.extend(bounds)
     # Drop the chapter-level f/ff note from hard problems; it is a warning via open flag.
     hard = tuple(problem for problem in problems if not problem.startswith("f/ff"))
     warning_note = any(problem.startswith("f/ff") for problem in problems)
@@ -358,19 +465,27 @@ def _reference_from_match(
         chapter_range=chapter_range,
         open_ended=open_ended or warning_note,
         problems=hard,
+        versification=resolved,
     )
 
 
-def find_scripture_refs(text: str) -> list[ScriptureRef]:
+def find_scripture_refs(
+    text: str,
+    *,
+    versification: Versification | str = Versification.AUTO,
+) -> list[ScriptureRef]:
     """Return scripture citations in ``text``, in reading order."""
 
+    mode = Versification.parse(versification)
     masked = mask_unsearchable(text)
     refs: list[ScriptureRef] = []
     cursor = 0
     for match in BOOK_RE.finditer(masked):
         if match.start() < cursor or _looks_like_url(masked, match.start()):
             continue
-        ref = _reference_from_match(masked, match, source=text)
+        if _orphan_book_number(masked, match):
+            continue
+        ref = _reference_from_match(masked, match, source=text, mode=mode)
         if ref is None:
             continue
         refs.append(ref)
@@ -378,7 +493,12 @@ def find_scripture_refs(text: str) -> list[ScriptureRef]:
     return refs
 
 
-def parse_ref_at(text: str, index: int) -> ScriptureRef | None:
+def parse_ref_at(
+    text: str,
+    index: int,
+    *,
+    versification: Versification | str = Versification.AUTO,
+) -> ScriptureRef | None:
     """Parse one scripture reference beginning at ``index``.
 
     Leading whitespace and an optional ``on`` / ``to`` are skipped so commentator
@@ -393,20 +513,34 @@ def parse_ref_at(text: str, index: int) -> ScriptureRef | None:
     if lead:
         pos += lead.end()
     match = BOOK_RE.match(masked, pos)
-    if not match:
+    if not match or _orphan_book_number(masked, match):
         return None
-    return _reference_from_match(masked, match, source=text)
+    return _reference_from_match(
+        masked,
+        match,
+        source=text,
+        mode=Versification.parse(versification),
+    )
 
 
 def iter_verse_keys(ref: ScriptureRef):
-    """Yield ``(book, chapter, verse)`` for a valid reference."""
+    """Yield ``(book, chapter, verse)`` for a valid reference.
+
+    Chapter lengths come from the versification stored on ``ref``. An MT
+    citation of Joel 4 never indexes the English chapter table.
+    """
 
     if ref.problems:
         return
     book = BY_NAME[ref.book]
+    scheme = Versification.parse(ref.versification)
+    if scheme == Versification.AUTO:
+        scheme = Versification.ENGLISH
     for span in ref.spans:
         for chapter in range(span.start_chapter, span.end_chapter + 1):
-            length = book.chapters[chapter - 1]
+            length = chapter_verse_count(book.name, chapter, book.chapter_length(chapter), scheme)
+            if not length:
+                return
             start_verse = span.start_verse if chapter == span.start_chapter else 1
             end_verse = span.end_verse if chapter == span.end_chapter else length
             for verse in range(start_verse, end_verse + 1):
@@ -435,26 +569,30 @@ def scripture_findings(refs: list[ScriptureRef], path: str) -> list[Finding]:
                     ref=ref.raw,
                 )
             )
-        if ref.valid:
+        if ref.valid and ref.versification == Versification.MT.value:
             book = BY_NAME.get(ref.book)
+            mt_match = None
             if book is not None:
                 for span in ref.spans:
                     for ch, vs in ((span.start_chapter, span.start_verse), (span.end_chapter, span.end_verse)):
                         mt_match = check_mt_versification(book.name, ch, vs, book.chapter_length(ch))
                         if mt_match is not None:
-                            findings.append(
-                                Finding(
-                                    verifier="scripture",
-                                    severity=INFO,
-                                    code="SV104",
-                                    message=mt_match.note,
-                                    path=path,
-                                    line=ref.line,
-                                    ref=ref.raw,
-                                    details={"english_ref": mt_match.english_ref},
-                                )
-                            )
                             break
+                    if mt_match is not None:
+                        break
+            if mt_match is not None:
+                findings.append(
+                    Finding(
+                        verifier="scripture",
+                        severity=INFO,
+                        code="SV104",
+                        message=mt_match.note,
+                        path=path,
+                        line=ref.line,
+                        ref=ref.raw,
+                        details={"english_ref": mt_match.english_ref},
+                    )
+                )
         if ref.open_ended and ref.valid:
             findings.append(
                 Finding(

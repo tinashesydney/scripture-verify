@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import sys
 
 
 def mask_unsearchable(text: str) -> str:
@@ -27,3 +28,38 @@ def mask_unsearchable(text: str) -> str:
 
 def line_number(text: str, index: int) -> int:
     return text.count("\n", 0, index) + 1
+
+
+def configure_utf8_stdio() -> None:
+    """Make stdout and stderr UTF-8 so JSON survives PYTHONIOENCODING=cp1252."""
+
+    for name in ("stdout", "stderr"):
+        stream = getattr(sys, name)
+        encoding = getattr(stream, "encoding", None)
+        if isinstance(encoding, str) and encoding.lower().replace("-", "") in {"utf8", "utf8sig"}:
+            continue
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is None:
+            continue
+        try:
+            reconfigure(encoding="utf-8")
+        except (OSError, ValueError, AttributeError, TypeError):
+            continue
+
+
+def write_stdout(text: str) -> None:
+    """Write ``text`` as UTF-8, even when the text stream was opened as cp1252."""
+
+    stream = sys.stdout
+    try:
+        stream.write(text)
+        stream.flush()
+    except UnicodeEncodeError:
+        buffer = getattr(stream, "buffer", None)
+        data = text.encode("utf-8")
+        if buffer is not None:
+            buffer.write(data)
+            buffer.flush()
+            return
+        stream.write(data.decode("ascii", "backslashreplace"))
+        stream.flush()

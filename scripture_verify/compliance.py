@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 
 from scripture_verify.canon import BOOKS, BY_NAME
-from scripture_verify.models import ERROR, WARNING, ComplianceReport, Finding
+from scripture_verify.models import ERROR, ComplianceReport, Finding
 from scripture_verify.profiles import PublisherProfile, get_profile
 from scripture_verify.scripture import (
     ScriptureRef,
@@ -16,13 +16,20 @@ from scripture_verify.scripture import (
 )
 
 _WORD = re.compile(r"[A-Za-z0-9]+(?:['’][A-Za-z]+)?")
-_STRAIGHT_QUOTE = re.compile(r'"([^"\n]{1,4000})"')
-_CURLY_QUOTE = re.compile(r"“([^”]{1,4000})”")
+_STRAIGHT_QUOTE = re.compile(r'"([^"]+)"', re.DOTALL)
+_CURLY_QUOTE = re.compile(r"“([^”]+)”", re.DOTALL)
+# A permission notice is a phrase, not a bare token. "ESV" or "copyright" alone
+# does not satisfy SV503. A year, ©, "by", or a standard notice formula does.
 _COPYRIGHT = re.compile(
-    r"(©|\(c\)|\bcopyright\b|\ball rights reserved\b|\bscripture quotations?\b|"
-    r"\bused by permission\b|\bnew american standard\b|\blockman\b|\bnasb\b|"
-    r"\besv\b|\bcrossway\b|\bniv\b|\bzondervan\b|\bbiblica\b|\bnkjv\b|\bnlt\b|"
-    r"\btyndale\b|\bcsb\b|\bholman\b|\bnrsv\b|\bking james\b|\bkjv\b)",
+    r"(?:"
+    r"©|\(c\)"
+    r"|\ball rights reserved\b"
+    r"|\bused by permission\b"
+    r"|\bused with permission\b"
+    r"|\bscripture quotations?\b"
+    r"|\bcopyright\b(?:\s+\S+){0,12}\s+(?:©|\(c\)|\b(?:19|20)\d{2}\b|\bby\b)"
+    r"|\b(?:19|20)\d{2}\b(?:\s+\S+){0,8}\s+\bcopyright\b"
+    r")",
     re.IGNORECASE,
 )
 _NEAR = 120
@@ -94,10 +101,18 @@ def _words_inside(text: str, spans: list[tuple[int, int]]) -> int:
     return count
 
 
-def _percent(part: int, whole: int) -> float:
+def _percent_ratio(part: int, whole: int) -> float:
+    """Unrounded share, in percent. Comparisons use this value."""
+
     if whole <= 0:
         return 0.0
-    return round(part / whole * 100, 2)
+    return part / whole * 100
+
+
+def _percent(part: int, whole: int) -> float:
+    """Rounded share for display only."""
+
+    return round(_percent_ratio(part, whole), 2)
 
 
 _BOOK_ORDER = {book.name: index for index, book in enumerate(BOOKS)}
@@ -158,7 +173,8 @@ def check_compliance(
     total_words = len(_WORD.findall(text))
     scripture_words = _words_inside(text, quote_spans)
     prose_words = max(0, total_words - scripture_words)
-    scripture_percent = _percent(scripture_words, total_words)
+    raw_percent = _percent_ratio(scripture_words, total_words)
+    scripture_percent = round(raw_percent, 2)
     copyright_notice = bool(_COPYRIGHT.search(text))
 
     if resolved_profile is not None and max_verses is None:
@@ -167,9 +183,9 @@ def check_compliance(
         over_verse_limit = verse_occurrences > effective_max_verses
 
     if resolved_profile is not None and max_percent is None:
-        over_percent_limit = resolved_profile.is_over_percent(scripture_percent)
+        over_percent_limit = resolved_profile.is_over_percent(raw_percent)
     else:
-        over_percent_limit = scripture_percent > effective_max_percent
+        over_percent_limit = raw_percent > effective_max_percent
 
     missing_copyright = effective_require_copyright and not copyright_notice
 
@@ -267,18 +283,6 @@ def check_compliance(
                 message=f"No scripture copyright or permission notice was found{profile_label}.",
                 path=path,
                 details={"profile": resolved_profile.id if resolved_profile else None},
-            )
-        )
-    if resolved_profile is not None and resolved_profile.ai_requires_license:
-        findings.append(
-            Finding(
-                verifier="compliance",
-                severity=WARNING,
-                code="SV504",
-                message=f"AI/LLM license advisory ({resolved_profile.id}): {resolved_profile.ai_policy}",
-                path=path,
-                url=resolved_profile.source_url,
-                details={"profile": resolved_profile.id, "ai_requires_license": True},
             )
         )
 

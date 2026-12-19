@@ -382,6 +382,9 @@ class SefariaClient:
             raise NetworkError(str(exc)) from exc
         if not isinstance(payload, dict):
             raise NetworkError("Sefaria returned an unexpected payload")
+        status = payload.get("_status")
+        if isinstance(status, int) and 500 <= status <= 599:
+            raise NetworkError(f"Sefaria returned HTTP {status}")
         return payload
 
     def lookup(self, query: str, alternates: list[str] | None = None) -> LookupResult:

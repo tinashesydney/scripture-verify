@@ -146,6 +146,24 @@ def test_name_api_rejection_and_error_field(tmp_path: Path):
     assert errored.status == "not_found"
 
 
+def test_http_5xx_is_unavailable_and_not_cached(tmp_path: Path):
+    calls = {"count": 0}
+
+    def fetch(url: str) -> dict:
+        calls["count"] += 1
+        return {"error": "unavailable", "_status": 503}
+
+    cache = ResultCache(tmp_path / "cache.json")
+    client = _client(fetch, cache, [], interval=0)
+    first = client.lookup("Chullin 91a")
+    second = client.lookup("Chullin 91a")
+    assert first.status == "unavailable"
+    assert second.status == "unavailable"
+    assert second.cached is False
+    assert cache.entries == {}
+    assert calls["count"] >= 2
+
+
 def test_network_failure_is_unverified_and_not_cached(tmp_path: Path):
     def fetch(url: str) -> dict:
         raise NetworkError("down")

@@ -8,7 +8,13 @@ from pathlib import Path
 
 from scripture_verify.cache import ResultCache
 from scripture_verify.compliance import check_compliance
-from scripture_verify.models import ERROR, WARNING, AuditReport, Finding, default_dimensions
+from scripture_verify.diagnostics import (
+    LEXICAL_ERROR_CODES,
+    PERMISSION_ERROR_CODES,
+    PERMISSION_WARNING_CODES,
+    REFERENCE_ERROR_CODES,
+)
+from scripture_verify.models import WARNING, AuditReport, Finding, default_dimensions
 from scripture_verify.sefaria import SefariaClient, check_sefaria
 from scripture_verify.strongs import check_strongs, load_lexicon
 
@@ -74,18 +80,18 @@ def _compute_dimensions(report: AuditReport, options: AuditOptions) -> dict[str,
     if options.scripture or options.sefaria:
         ref_errors = [
             f for f in report.findings
-            if f.severity == ERROR and f.code in {"SV101", "SV102", "SV401"}
+            if f.severity == "error" and f.code in REFERENCE_ERROR_CODES
         ]
         dims["reference_exists"] = "fail" if ref_errors else "pass"
 
     if options.scripture:
         perm_errors = [
             f for f in report.findings
-            if f.severity == ERROR and f.code in {"SV501", "SV502", "SV503", "SV505"}
+            if f.severity == "error" and f.code in PERMISSION_ERROR_CODES
         ]
         perm_warns = [
             f for f in report.findings
-            if f.severity == WARNING and f.code == "SV504"
+            if f.severity == "warning" and f.code in PERMISSION_WARNING_CODES
         ]
         if perm_errors:
             dims["permissions_status"] = "fail"
@@ -99,7 +105,7 @@ def _compute_dimensions(report: AuditReport, options: AuditOptions) -> dict[str,
     if options.strongs:
         lex_errors = [
             f for f in report.findings
-            if f.severity == ERROR and f.code in {"SV301", "SV302", "SV304"}
+            if f.severity == "error" and f.code in LEXICAL_ERROR_CODES
         ]
         dims["lexical_occurrence"] = "fail" if lex_errors else "pass"
 
@@ -115,22 +121,38 @@ def _compute_dimensions(report: AuditReport, options: AuditOptions) -> dict[str,
     return dims
 
 
-def audit_path(path: Path, options: AuditOptions | None = None) -> AuditReport:
-    """Audit a file or directory and return the combined report."""
+def audit_paths(paths: list[Path], options: AuditOptions | None = None) -> AuditReport:
+    """Audit one or more files or directories and return the combined report."""
 
     options = options or AuditOptions()
-    files = iter_inputs(path)
+    files: list[Path] = []
+    seen: set[Path] = set()
+    empty_dirs: list[Path] = []
+    for path in paths:
+        found = iter_inputs(path)
+        if path.is_dir() and not found:
+            empty_dirs.append(path)
+        for item in found:
+            try:
+                key = item.resolve()
+            except OSError:
+                key = item
+            if key in seen:
+                continue
+            seen.add(key)
+            files.append(item)
     report = AuditReport(files=[str(item) for item in files])
-    if path.is_dir() and not files:
+    for directory in empty_dirs:
         report.findings.append(
             Finding(
                 verifier="audit",
                 severity=WARNING,
                 code="SV701",
-                message=f"No Markdown, text, or JSON files were found in {path}.",
-                path=str(path),
+                message=f"No Markdown, text, or JSON files were found in {directory}.",
+                path=str(directory),
             )
         )
+    if empty_dirs and not files:
         report.dimensions = _compute_dimensions(report, options)
         return report
 
@@ -188,3 +210,9 @@ def audit_path(path: Path, options: AuditOptions | None = None) -> AuditReport:
         options.cache.save()
     report.dimensions = _compute_dimensions(report, options)
     return report
+
+
+def audit_path(path: Path, options: AuditOptions | None = None) -> AuditReport:
+    """Audit a file or directory and return the combined report."""
+
+    return audit_paths([path], options)

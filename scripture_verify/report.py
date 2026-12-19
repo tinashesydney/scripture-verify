@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import sys
 
 from rich.console import Console
 from rich.panel import Panel
@@ -12,6 +11,7 @@ from rich.text import Text
 
 from scripture_verify.diagnostics import DIAGNOSTICS
 from scripture_verify.models import ERROR, INFO, WARNING, AuditReport
+from scripture_verify.textutil import write_stdout
 from scripture_verify.version import __version__
 
 _SEVERITY_STYLE = {
@@ -213,12 +213,12 @@ def render_text(report: AuditReport, *, verbose: bool = False, console: Console 
 
 def emit_report(report: AuditReport, fmt: str, *, verbose: bool = False) -> None:
     if fmt == "json":
-        sys.stdout.write(render_json(report))
+        write_stdout(render_json(report))
         return
     if fmt == "sarif":
-        sys.stdout.write(render_sarif(report))
+        write_stdout(render_sarif(report))
         return
     if fmt == "markdown":
-        sys.stdout.write(render_markdown(report, verbose=verbose))
+        write_stdout(render_markdown(report, verbose=verbose))
         return
     render_text(report, verbose=verbose)

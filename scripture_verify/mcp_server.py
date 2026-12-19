@@ -18,11 +18,18 @@ from pathlib import Path
 from typing import Any
 
 from scripture_verify.compliance import check_compliance
+from scripture_verify.diagnostics import (
+    LEXICAL_ERROR_CODES,
+    PERMISSION_ERROR_CODES,
+    PERMISSION_WARNING_CODES,
+    REFERENCE_ERROR_CODES,
+)
 from scripture_verify.models import ERROR, WARNING
 from scripture_verify.osf import validate_osf_data, validate_osf_file
 from scripture_verify.profiles import PROFILES, get_profile
 from scripture_verify.sefaria import SefariaClient, check_sefaria
 from scripture_verify.strongs import check_strongs, load_lexicon
+from scripture_verify.textutil import configure_utf8_stdio, write_stdout
 from scripture_verify.version import __version__
 
 SERVER_INFO = {
@@ -60,7 +67,7 @@ TOOLS: list[dict[str, Any]] = [
         "description": (
             "Evaluate scripture quotation counts, word percentage, copyright notice, and AI-use "
             "restrictions against a dated publisher profile (lockman-nasb, crossway-esv-2025, "
-            "biblica-niv, tyndale-nlt, thomas-nelson-nkjv), including the single-book 50% cap."
+            "biblica-niv, tyndale-nlt, thomas-nelson-nkjv), including each profile's single-book rule."
         ),
         "inputSchema": {
             "type": "object",
@@ -121,10 +128,10 @@ def handle_tool_call(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         sef_findings = check_sefaria(text, "<mcp>", client)
         lex_findings = check_strongs(text, "<mcp>", load_lexicon())
         all_findings = [*comp.findings, *sef_findings, *lex_findings]
-        ref_errors = any(f.severity == ERROR and f.code in {"SV101", "SV102", "SV401"} for f in all_findings)
-        lex_errors = any(f.severity == ERROR and f.code in {"SV301", "SV302", "SV304"} for f in all_findings)
-        perm_errors = any(f.severity == ERROR and f.code in {"SV501", "SV502", "SV503", "SV505"} for f in all_findings)
-        perm_warns = any(f.severity == WARNING and f.code == "SV504" for f in all_findings)
+        ref_errors = any(f.severity == ERROR and f.code in REFERENCE_ERROR_CODES for f in all_findings)
+        lex_errors = any(f.severity == ERROR and f.code in LEXICAL_ERROR_CODES for f in all_findings)
+        perm_errors = any(f.severity == ERROR and f.code in PERMISSION_ERROR_CODES for f in all_findings)
+        perm_warns = any(f.severity == WARNING and f.code in PERMISSION_WARNING_CODES for f in all_findings)
         unavail = any(f.code == "SV403" for f in all_findings)
         return {
             "dimensions": {
@@ -245,6 +252,7 @@ def handle_jsonrpc_message(message: dict[str, Any]) -> dict[str, Any] | None:
 
 def main() -> int:
     """Run the stdio MCP JSON-RPC loop."""
+    configure_utf8_stdio()
     for raw_line in sys.stdin:
         line = raw_line.strip()
         if not line:
@@ -257,13 +265,11 @@ def main() -> int:
                 "id": None,
                 "error": {"code": -32700, "message": f"Parse error: {exc}"},
             }
-            sys.stdout.write(json.dumps(resp) + "\n")
-            sys.stdout.flush()
+            write_stdout(json.dumps(resp, ensure_ascii=False) + "\n")
             continue
         response = handle_jsonrpc_message(msg)
         if response is not None:
-            sys.stdout.write(json.dumps(response, ensure_ascii=False) + "\n")
-            sys.stdout.flush()
+            write_stdout(json.dumps(response, ensure_ascii=False) + "\n")
     return 0
 
 

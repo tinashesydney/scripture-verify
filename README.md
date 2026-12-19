@@ -15,6 +15,13 @@
 | **[open-bible-magazine-builder](https://github.com/tinashesydney/open-bible-magazine-builder)** | Compiles Markdown study books to magazine-style A4 PDFs, checks compliance via `scripture-verify`, and exports OSF v1 JSON |
 | **[covenant-explorer](https://github.com/tinashesydney/covenant-explorer)** | Interactive web workspace that loads any OSF v1 JSON study (built-in, `?study=<https-url>`, or drag-and-drop) |
 
+## What's New in v2.2.0
+
+- **Numbered-book continuations.** A citation such as `John 3:16; 1 John 4:1` keeps the second book. `John 3:16,18` and `John 3:16; 4:2` still continue inside John. `Song`, `Jon`, and `1 Thes` are recognized. `4 Ezra` is 2 Esdras, not Ezra.
+- **One versification resolver.** `english`, `mt`, and `auto` share parsing, validation, and verse expansion. Masoretic Joel 4, Malachi 3:19–24, the two-verse Psalm superscriptions, Jonah 2:11, and Isaiah 8:23 expand with MT chapter lengths. English Joel 3:21 stays valid.
+- **Publisher limits use exact ratios.** Word and verse shares are compared before rounding. Crossway ESV and Thomas Nelson NKJV breach a book only above 50% (Haggai 19/38 passes, 20/38 fails). Lockman NASB, Biblica NIV, and Tyndale NLT breach on a complete book (2 John 12/13 passes, 13/13 fails). A bare `ESV` or `copyright` is not a copyright notice, and a clean Crossway file does not emit `SV504`.
+- **Strong's and CLI.** Zero-padded tags normalize before the range and denylist checks (`G02717` is `G2717`; Hebrew bounds are `H1`–`H8674`). Malformed identifiers are `SV305`. `audit` accepts multiple files. HTTP 5xx Sefaria responses are not cached. JSON and MCP output stay UTF-8 when the process encoding is cp1252.
+
 ## What's New in v2.1.0
 
 - **Greek Strong's denylist (105 numbers).** The linter rejects 101 unassigned Greek Strong's numbers — `G2717` and `G3203` through `G3302` inclusive — and 4 excluded concordance keys: `G1400`, `G1418`, `G4452`, and `G5104`. Each one is an **SV304** error (`invalid/unassigned Strong's number`), including when the integer sits inside `G1`–`G5624`. Valid neighbors pass, including `G2716`, `G2718`, `G3202`, and `G3303`. Denied numbers stay invalid when a lexicon extension lists them. Numbers outside `G1`–`G5624` remain **SV301**.
