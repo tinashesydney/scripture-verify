@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "scripture-verify"
-version = "2.4.0"
+dynamic = ["version"]
 description = "Deterministic linter for Scripture citations, dated publisher quotation profiles, rabbinic references, Strong's numbers, and Open Study Format (OSF v1) files."
 readme = "README.md"
 license = { text = "MIT" }
@@ -42,8 +42,14 @@ Documentation = "https://github.com/tinashesydney/scripture-verify#readme"
 Repository = "https://github.com/tinashesydney/scripture-verify"
 Issues = "https://github.com/tinashesydney/scripture-verify/issues"
 
+[tool.hatch.version]
+path = "scripture_verify/version.py"
+
 [tool.hatch.build.targets.wheel]
 packages = ["scripture_verify"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"osf/v1/conformance" = "scripture_verify/data/osf_v1/conformance"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

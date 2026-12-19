@@ -1,0 +1,107 @@
+{
+  "osf_version": "1.0",
+  "id": "conformance-depth-33",
+  "title": "Depth 33",
+  "language": "en",
+  "sources": [
+    {
+      "id": "nasb",
+      "label": "NASB 2020",
+      "type": "scripture",
+      "license": "Permission"
+    }
+  ],
+  "evidence": {
+    "verifier": "scripture-verify",
+    "verifier_version": "2.5.0",
+    "dimensions": {
+      "reference_exists": "pass",
+      "quotation_match": "not_checked",
+      "lexical_occurrence": "pass",
+      "permissions_status": "pass",
+      "source_availability": "offline_snapshot"
+    }
+  },
+  "rights": {
+    "scripture_translation": "NASB 2020",
+    "publisher_profile": "lockman-nasb",
+    "copyright_notice": "Scripture quotations taken from the NASB. Copyright by The Lockman Foundation.",
+    "license": "MIT"
+  },
+  "passages": [
+    {
+      "id": "gen-1-1",
+      "reference": "Genesis 1:1",
+      "book": "Genesis",
+      "text": "In the beginning."
+    }
+  ],
+  "word_studies": [],
+  "rabbinic_notes": [],
+  "notes": {
+    "child": {
+      "child": {
+        "child": {
+          "child": {
+            "child": {
+              "child": {
+                "child": {
+                  "child": {
+                    "child": {
+                      "child": {
+                        "child": {
+                          "child": {
+                            "child": {
+                              "child": {
+                                "child": {
+                                  "child": {
+                                    "child": {
+                                      "child": {
+                                        "child": {
+                                          "child": {
+                                            "child": {
+                                              "child": {
+                                                "child": {
+                                                  "child": {
+                                                    "child": {
+                                                      "child": {
+                                                        "child": {
+                                                          "child": {
+                                                            "child": {
+                                                              "child": {
+                                                                "child": {
+                                                                  "leaf": "x"
+                                                                }
+                                                              }
+                                                            }
+                                                          }
+                                                        }
+                                                      }
+                                                    }
+                                                  }
+                                                }
+                                              }
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "content_hash": "sha256:d956aa8e27bfefb752f2b3da7b9bf0e6570dad568f209435c39181cf7d4d72e6"
+}

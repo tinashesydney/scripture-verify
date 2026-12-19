@@ -1,17 +1,34 @@
-"""Open Study Format (OSF v1) JSON Schema 2020-12 loader, hasher, and validator."""
+"""Open Study Format (OSF v1) JSON Schema 2020-12 loader, hasher, and validator.
+
+A leading UTF-8 BOM is ignored. The same bytes are accepted from Windows
+editors and from a BOM-free Unix file. Duplicate keys inside one JSON object
+are rejected. JSON Schema patterns use ASCII classes and absolute end anchors
+so they agree with Ajv (``abc\\n`` does not match ``$``, and Arabic-Indic
+digits do not match ``\\d``).
+"""
 
 from __future__ import annotations
 
 import hashlib
 import json
+import math
+import re
+import unicodedata
+from decimal import Decimal, InvalidOperation
+from functools import lru_cache
 from pathlib import Path
 
 from scripture_verify.jcs import JcsError, canonical_dumps
-from scripture_verify.models import ERROR, INFO, WARNING, AuditReport, Finding, default_dimensions
+from scripture_verify.models import ERROR, WARNING, AuditReport, Finding, default_dimensions
 from scripture_verify.textutil import read_utf8_bounded
 
+_PACKAGE_OSF = Path(__file__).resolve().parent / "data" / "osf_v1"
 _DATA_SCHEMA = Path(__file__).resolve().parent / "data" / "osf_v1_schema.json"
-_REPO_SCHEMA = Path(__file__).resolve().parents[1] / "osf" / "v1" / "schema.json"
+_REPO_OSF = Path(__file__).resolve().parents[1] / "osf" / "v1"
+_REPO_SCHEMA = _REPO_OSF / "schema.json"
+_MAX_SAFE_INTEGER = 2**53 - 1
+_MAX_SAFE = Decimal(_MAX_SAFE_INTEGER)
+_JSON_NUMBER = re.compile(r"-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?")
 
 # Portable OSF documents stay within 5,000,000 UTF-8 bytes and this nesting depth.
 OSF_MAX_BYTES = 5_000_000
@@ -31,9 +48,33 @@ _REF_FIELDS = {
 HASH_FIX = "scripture-verify osf hash --write"
 
 
+def osf_v1_dir() -> Path:
+    """Directory that holds ``schema.json`` and ``conformance/``.
+
+    An installed wheel ships them under ``scripture_verify/data/osf_v1``.
+    A source checkout uses ``osf/v1`` so the conformance suite stays the
+    source of truth without copying the large fixtures into the package tree.
+    """
+
+    packaged = _PACKAGE_OSF / "conformance" / "expected.json"
+    if packaged.is_file() and (_PACKAGE_OSF / "schema.json").is_file():
+        return _PACKAGE_OSF
+    if (_REPO_OSF / "schema.json").is_file():
+        return _REPO_OSF
+    if (_PACKAGE_OSF / "schema.json").is_file():
+        return _PACKAGE_OSF
+    return _REPO_OSF
+
+
 def load_osf_schema() -> dict:
     """Load the bundled OSF v1 JSON Schema 2020-12 document."""
-    schema_path = _DATA_SCHEMA if _DATA_SCHEMA.exists() else _REPO_SCHEMA
+    packaged = _PACKAGE_OSF / "schema.json"
+    if _REPO_SCHEMA.is_file():
+        schema_path = _REPO_SCHEMA
+    elif packaged.is_file():
+        schema_path = packaged
+    else:
+        schema_path = _DATA_SCHEMA
     return json.loads(schema_path.read_text(encoding="utf-8"))
 
 
@@ -45,11 +86,16 @@ def _hash_payload(study: dict) -> dict:
     }
 
 
-def compute_content_hash(study: dict) -> str:
-    """SHA-256 over the RFC 8785 canonical form, excluding ``content_hash`` and ``evidence``."""
+def compute_content_hash(study: dict, *, canonical: str | None = None) -> str:
+    """SHA-256 over the RFC 8785 canonical form, excluding ``content_hash`` and ``evidence``.
 
-    encoded = canonical_dumps(_hash_payload(study)).encode("utf-8")
-    return "sha256:" + hashlib.sha256(encoded).hexdigest()
+    Pass ``canonical`` when the caller already serialized the hash payload so
+    a validation does not canonicalize that object twice.
+    """
+
+    if canonical is None:
+        canonical = canonical_dumps(_hash_payload(study))
+    return "sha256:" + hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 def compute_legacy_content_hash(study: dict) -> str | None:
@@ -67,12 +113,64 @@ def compute_legacy_content_hash(study: dict) -> str | None:
     return "sha256:" + hashlib.sha256(encoded).hexdigest()
 
 
+def _ecma_pattern(pattern: str) -> str:
+    """Turn Ajv-style ``$`` anchors into Python ``\\Z`` anchors.
+
+    ``$`` inside a character class or after a backslash is left alone.
+    """
+
+    pieces: list[str] = []
+    index = 0
+    in_class = False
+    while index < len(pattern):
+        char = pattern[index]
+        if char == "\\" and index + 1 < len(pattern):
+            pieces.append(pattern[index : index + 2])
+            index += 2
+            continue
+        if char == "[" and not in_class:
+            in_class = True
+        elif char == "]" and in_class:
+            in_class = False
+        if char == "$" and not in_class:
+            pieces.append(r"\Z")
+        else:
+            pieces.append(char)
+        index += 1
+    return "".join(pieces)
+
+
+@lru_cache(maxsize=256)
+def _compile_schema_pattern(pattern: str) -> re.Pattern[str]:
+    return re.compile(_ecma_pattern(pattern), re.ASCII)
+
+
+def osf_schema_validator(schema: dict):
+    """JSON Schema 2020-12 validator whose ``pattern`` keyword matches Ajv.
+
+    Python's ``\\d`` matches non-ASCII digits and ``$`` matches before a
+    trailing newline. Ajv does neither. Patterns are compiled with
+    :data:`re.ASCII` and ``$`` is an absolute end anchor.
+    """
+
+    from jsonschema import Draft202012Validator
+    from jsonschema.exceptions import ValidationError
+    from jsonschema.validators import extend
+
+    def pattern(validator, patrn, instance, _schema):
+        if validator.is_type(instance, "string") and not _compile_schema_pattern(patrn).search(instance):
+            yield ValidationError(f"{instance!r} does not match {patrn!r}")
+
+    validator_cls = extend(Draft202012Validator, validators={"pattern": pattern})
+    return validator_cls(schema)
+
+
 def _schema_findings(data: dict, path: str) -> list[Finding]:
     """Validate with JSON Schema 2020-12. Missing ``jsonschema`` is a hard error."""
 
     schema = load_osf_schema()
     try:
-        from jsonschema import Draft202012Validator  # type: ignore[import-untyped]
+        validator = osf_schema_validator(schema)
     except ImportError:
         return [
             Finding(
@@ -87,7 +185,6 @@ def _schema_findings(data: dict, path: str) -> list[Finding]:
                 details={"schema_path": "<root>"},
             )
         ]
-    validator = Draft202012Validator(schema)
     findings: list[Finding] = []
     errors = sorted(validator.iter_errors(data), key=lambda err: list(err.path))
     for err in errors:
@@ -141,15 +238,56 @@ def max_container_depth(text: str) -> int:
 
 
 def exceeds_depth(node: object, limit: int = OSF_MAX_DEPTH, depth: int = 1) -> bool:
-    """Return whether ``node`` nests containers deeper than ``limit``."""
+    """Return whether ``node`` nests containers deeper than ``limit``.
 
-    if depth > limit:
-        return True
+    Scalars do not add a level. A document whose deepest ``{`` or ``[`` is at
+    ``limit`` is accepted; the next container is not.
+    """
+
     if isinstance(node, dict):
+        if depth > limit:
+            return True
         return any(exceeds_depth(value, limit, depth + 1) for value in node.values())
     if isinstance(node, list):
+        if depth > limit:
+            return True
         return any(exceeds_depth(item, limit, depth + 1) for item in node)
     return False
+
+
+class OsfJsonError(ValueError):
+    """OSF JSON that parses but is not accepted, with a stable diagnostic code."""
+
+    def __init__(self, message: str, code: str = "SV601") -> None:
+        super().__init__(message)
+        self.code = code
+
+
+def _no_duplicate_keys(pairs: list[tuple[str, object]]) -> dict:
+    obj: dict = {}
+    for key, value in pairs:
+        if key in obj:
+            raise OsfJsonError(f"Duplicate JSON object key {key!r}.")
+        obj[key] = value
+    return obj
+
+
+def normalize_osf_text(text: str) -> str:
+    """Drop one leading U+FEFF so a UTF-8 BOM does not fail JSON parsing."""
+
+    if text.startswith("\ufeff"):
+        return text[1:]
+    return text
+
+
+def loads_osf_json(text: str) -> object:
+    """Parse OSF JSON, ignoring a BOM and rejecting duplicate object keys."""
+
+    return json.loads(
+        normalize_osf_text(text),
+        parse_int=_bounded_json_int,
+        object_pairs_hook=_no_duplicate_keys,
+    )
 
 
 def _bounded_json_int(text: str) -> int:
@@ -276,19 +414,335 @@ def _lint_references(data: dict, path: str) -> list[Finding]:
     return findings
 
 
-def _portability_finding(data: object, path: str) -> Finding | None:
+def _is_nonportable_integer_token(token: str) -> bool:
+    """True when ``token`` is an integer with absolute value above 2^53-1.
+
+    Decimal and exponent spellings count. ``32.0`` and ``1e-7`` do not.
+    ``1e16``, ``1.0e16``, ``-1e16``, and ``10000000000000000`` do. This is an
+    OSF portability rule. RFC 8785 still serializes ``1e16`` as digits.
+    """
+
     try:
-        canonical_dumps(data)
-    except JcsError as exc:
-        return Finding(
+        value = Decimal(token)
+    except InvalidOperation:
+        return False
+    if not value.is_finite():
+        return False
+    if value != value.to_integral_value():
+        return False
+    return abs(value) > _MAX_SAFE
+
+
+def _pointer_escape(token: str) -> str:
+    return token.replace("~", "~0").replace("/", "~1")
+
+
+def nonportable_number_pointers(text: str) -> list[tuple[str, str]]:
+    """Return ``(json pointer, token)`` for non-portable integer spellings in JSON text."""
+
+    hits: list[tuple[str, str]] = []
+    length = len(text)
+    index = 0
+
+    def skip() -> None:
+        nonlocal index
+        while index < length and text[index] in " \t\r\n":
+            index += 1
+
+    def read_string() -> str | None:
+        nonlocal index
+        if index >= length or text[index] != '"':
+            return None
+        index += 1
+        chars: list[str] = []
+        while index < length:
+            char = text[index]
+            if char == "\\":
+                if index + 1 >= length:
+                    return None
+                escaped = text[index + 1]
+                mapping = {'"': '"', "\\": "\\", "/": "/", "b": "\b", "f": "\f", "n": "\n", "r": "\r", "t": "\t"}
+                if escaped in mapping:
+                    chars.append(mapping[escaped])
+                    index += 2
+                    continue
+                if escaped == "u" and index + 5 < length:
+                    chars.append(chr(int(text[index + 2 : index + 6], 16)))
+                    index += 6
+                    continue
+                return None
+            if char == '"':
+                index += 1
+                return "".join(chars)
+            chars.append(char)
+            index += 1
+        return None
+
+    def parse(pointer: str) -> None:
+        nonlocal index
+        skip()
+        if index >= length:
+            return
+        char = text[index]
+        if char == '"':
+            read_string()
+            return
+        if char == "{":
+            parse_object(pointer)
+            return
+        if char == "[":
+            parse_array(pointer)
+            return
+        if text.startswith("true", index) or text.startswith("null", index):
+            index += 4
+            return
+        if text.startswith("false", index):
+            index += 5
+            return
+        matched = _JSON_NUMBER.match(text, index)
+        if matched is None:
+            index = length
+            return
+        token = matched.group(0)
+        index = matched.end()
+        if _is_nonportable_integer_token(token):
+            hits.append((pointer or "/", token))
+
+    def parse_object(pointer: str) -> None:
+        nonlocal index
+        index += 1
+        skip()
+        if index < length and text[index] == "}":
+            index += 1
+            return
+        while index < length:
+            skip()
+            key = read_string()
+            if key is None:
+                return
+            skip()
+            if index < length and text[index] == ":":
+                index += 1
+            parse(f"{pointer}/{_pointer_escape(key)}")
+            skip()
+            if index < length and text[index] == ",":
+                index += 1
+                continue
+            if index < length and text[index] == "}":
+                index += 1
+            return
+
+    def parse_array(pointer: str) -> None:
+        nonlocal index
+        index += 1
+        skip()
+        if index < length and text[index] == "]":
+            index += 1
+            return
+        cursor = 0
+        while index < length:
+            parse(f"{pointer}/{cursor}")
+            cursor += 1
+            skip()
+            if index < length and text[index] == ",":
+                index += 1
+                continue
+            if index < length and text[index] == "]":
+                index += 1
+            return
+
+    parse("")
+    return hits
+
+
+def _walk_nonportable(node: object, pointer: str = "") -> list[tuple[str, str]]:
+    found: list[tuple[str, str]] = []
+
+    def visit(item: object, loc: str) -> None:
+        if isinstance(item, bool) or item is None:
+            return
+        if isinstance(item, int):
+            if abs(item) > _MAX_SAFE_INTEGER:
+                found.append((loc or "/", str(item)))
+            return
+        if isinstance(item, float):
+            if math.isfinite(item) and item.is_integer() and abs(item) > _MAX_SAFE_INTEGER:
+                found.append((loc or "/", format(item, ".0f")))
+            return
+        if isinstance(item, str):
+            return
+        if isinstance(item, list):
+            for index, value in enumerate(item):
+                visit(value, f"{loc}/{index}")
+            return
+        if isinstance(item, dict):
+            for key, value in item.items():
+                if isinstance(key, str):
+                    visit(value, f"{loc}/{_pointer_escape(key)}")
+
+    visit(node, pointer)
+    return found
+
+
+def _nfc_findings(data: object, path: str) -> list[Finding]:
+    findings: list[Finding] = []
+
+    def visit(item: object, pointer: str) -> None:
+        if len(findings) >= 32:
+            return
+        if isinstance(item, str):
+            if unicodedata.normalize("NFC", item) != item:
+                findings.append(
+                    Finding(
+                        verifier="osf",
+                        severity=WARNING,
+                        code="SV607",
+                        message=(
+                            f"OSF string at {pointer or '/'} is not Unicode NFC. "
+                            "Normalize combining marks before publishing."
+                        ),
+                        path=path,
+                        details={"pointer": pointer or "/", "location": pointer or "/"},
+                    )
+                )
+            return
+        if isinstance(item, list):
+            for index, value in enumerate(item):
+                visit(value, f"{pointer}/{index}")
+            return
+        if isinstance(item, dict):
+            for key, value in item.items():
+                if isinstance(key, str):
+                    if unicodedata.normalize("NFC", key) != key and len(findings) < 32:
+                        child = f"{pointer}/{_pointer_escape(key)}"
+                        findings.append(
+                            Finding(
+                                verifier="osf",
+                                severity=WARNING,
+                                code="SV607",
+                                message=f"OSF object key at {child} is not Unicode NFC.",
+                                path=path,
+                                details={"pointer": child, "location": child},
+                            )
+                        )
+                    visit(value, f"{pointer}/{_pointer_escape(key)}")
+
+    visit(data, "")
+    return findings
+
+
+def describe_evidence(data: object, path: str = "<memory>") -> tuple[dict[str, str] | None, list[Finding]]:
+    """Return attested dimensions, or SV601 when ``evidence`` is not an object.
+
+    ``null``, a list, and a string are schema errors. A missing ``evidence``
+    field is left to JSON Schema. File, CLI, and inline MCP validation all use
+    this helper so a non-object cannot raise ``AttributeError``.
+    """
+
+    if not isinstance(data, dict) or "evidence" not in data:
+        return None, []
+    evidence = data.get("evidence")
+    if isinstance(evidence, dict):
+        dimensions = evidence.get("dimensions")
+        if dimensions is None:
+            return None, []
+        if not isinstance(dimensions, dict):
+            return None, [
+                Finding(
+                    verifier="osf",
+                    severity=ERROR,
+                    code="SV601",
+                    message="OSF evidence.dimensions must be a JSON object.",
+                    path=path,
+                    details={"schema_path": "evidence.dimensions", "pointer": "/evidence/dimensions"},
+                )
+            ]
+        return dimensions_from_study(data), []
+    kind = "null" if evidence is None else type(evidence).__name__
+    return None, [
+        Finding(
             verifier="osf",
             severity=ERROR,
-            code="SV605",
-            message=f"Non-portable JSON value: {exc}",
+            code="SV601",
+            message=f"OSF evidence must be a JSON object, not {kind}.",
             path=path,
-            details={"reason": str(exc)},
+            details={"schema_path": "evidence", "pointer": "/evidence"},
         )
-    return None
+    ]
+
+
+def _sv605(path: str, message: str, *, pointer: str | None = None, token: str | None = None) -> Finding:
+    details: dict[str, str] = {"reason": message}
+    if pointer:
+        details["pointer"] = pointer
+        details["location"] = pointer
+    if token:
+        details["token"] = token
+    return Finding(
+        verifier="osf",
+        severity=ERROR,
+        code="SV605",
+        message=message,
+        path=path,
+        details=details,
+    )
+
+
+def _portability_findings(data: object, path: str, text: str | None = None) -> list[Finding]:
+    """OSF numeric portability plus RFC 8785 structural rejections.
+
+    Integer-valued numbers outside ±(2^53-1) are SV605 even when RFC 8785
+    would serialize them (the ``large-1e16`` vector). Lone surrogates and
+    non-finite numbers stay SV605 through the JCS serializer.
+    """
+
+    spotted = nonportable_number_pointers(text) if text else []
+    if not spotted:
+        spotted = _walk_nonportable(data)
+    findings = [
+        _sv605(
+            path,
+            f"Non-portable JSON number {token} at {pointer} is an integer outside ±(2^53-1).",
+            pointer=pointer,
+            token=token,
+        )
+        for pointer, token in spotted[:32]
+    ]
+    findings.extend(_structural_portability(data, path))
+    return findings
+
+
+def _structural_portability(data: object, path: str) -> list[Finding]:
+    """Lone surrogates and non-finite numbers, without a second JCS serialization."""
+
+    found: list[Finding] = []
+
+    def visit(item: object) -> None:
+        if len(found) >= 8:
+            return
+        if isinstance(item, str):
+            for char in item:
+                code = ord(char)
+                if 0xD800 <= code <= 0xDFFF:
+                    found.append(_sv605(path, "Non-portable JSON value: lone UTF-16 surrogate is not portable JSON"))
+                    return
+            return
+        if isinstance(item, float) and not isinstance(item, bool):
+            if math.isnan(item) or math.isinf(item):
+                found.append(_sv605(path, f"Non-portable JSON value: non-finite number {item!r}"))
+            return
+        if isinstance(item, list):
+            for value in item:
+                visit(value)
+            return
+        if isinstance(item, dict):
+            for key, value in item.items():
+                if isinstance(key, str):
+                    visit(key)
+                visit(value)
+
+    visit(data)
+    return found
 
 
 def validate_osf_data(
@@ -296,6 +750,7 @@ def validate_osf_data(
     *,
     path: str = "<memory>",
     verify_hash: bool = False,
+    source_text: str | None = None,
 ) -> list[Finding]:
     """Validate an OSF v1 study object against JSON Schema 2020-12 and optional content_hash."""
     findings: list[Finding] = []
@@ -334,15 +789,46 @@ def validate_osf_data(
             )
         ]
 
-    findings.extend(_schema_findings(data, path))
-    portable = _portability_finding(data, path)
-    if portable is not None:
-        findings.append(portable)
+    _attested, evidence_findings = describe_evidence(data, path)
+    findings.extend(evidence_findings)
+    schema_findings = _schema_findings(data, path)
+    if any(item.details.get("pointer") == "/evidence" for item in evidence_findings):
+        schema_findings = [
+            item
+            for item in schema_findings
+            if not str(item.details.get("schema_path", "")).startswith("evidence")
+        ]
+    elif any(item.details.get("pointer") == "/evidence/dimensions" for item in evidence_findings):
+        schema_findings = [
+            item
+            for item in schema_findings
+            if not str(item.details.get("schema_path", "")).startswith("evidence.dimensions")
+        ]
+    findings.extend(schema_findings)
+    portability = _portability_findings(data, path, source_text)
+    findings.extend(portability)
+    findings.extend(_nfc_findings(data, path))
     findings.extend(_lint_references(data, path))
 
-    if verify_hash and isinstance(data.get("content_hash"), str) and portable is None:
+    canonical_payload: str | None = None
+    if not portability:
         try:
-            expected = compute_content_hash(data)
+            canonical_payload = canonical_dumps(_hash_payload(data))
+        except JcsError as exc:
+            findings.append(
+                Finding(
+                    verifier="osf",
+                    severity=ERROR,
+                    code="SV605",
+                    message=f"Non-portable JSON value: {exc}",
+                    path=path,
+                    details={"reason": str(exc)},
+                )
+            )
+            portability = findings
+    if verify_hash and isinstance(data.get("content_hash"), str) and canonical_payload is not None:
+        try:
+            expected = compute_content_hash(data, canonical=canonical_payload)
         except JcsError as exc:
             findings.append(
                 Finding(
@@ -384,16 +870,6 @@ def validate_osf_data(
                         )
                     )
 
-    if not any(finding.severity == ERROR for finding in findings) and not findings:
-        findings.append(
-            Finding(
-                verifier="osf",
-                severity=INFO,
-                code="SV601",
-                message=f"Valid OSF v1 study: {data.get('id', '<unknown>')} ({len(data.get('passages', []))} passages).",
-                path=path,
-            )
-        )
     return findings
 
 
@@ -429,7 +905,7 @@ def validate_osf_file(path: Path, *, verify_hash: bool = False) -> AuditReport:
     ``evidence.dimensions`` are returned separately as ``attested_dimensions``.
     """
     try:
-        text = read_utf8_bounded(path, OSF_MAX_BYTES)
+        text = normalize_osf_text(read_utf8_bounded(path, OSF_MAX_BYTES))
     except UnicodeError as exc:
         return _osf_read_error(path, code="SV605", message=f"Could not decode OSF JSON file {path}: {exc}")
     except ValueError as exc:
@@ -443,16 +919,18 @@ def validate_osf_file(path: Path, *, verify_hash: bool = False) -> AuditReport:
             message=f"OSF document exceeds the nesting limit of {OSF_MAX_DEPTH}.",
         )
     try:
-        raw = json.loads(text, parse_int=_bounded_json_int)
+        raw = loads_osf_json(text)
     except RecursionError as exc:
         return _osf_read_error(path, code="SV605", message=f"OSF JSON is too deep to validate: {exc}")
+    except OsfJsonError as exc:
+        return _osf_read_error(path, code=exc.code, message=exc.args[0])
     except json.JSONDecodeError as exc:
         return _osf_read_error(path, code="SV601", message=f"Could not parse OSF JSON file {path}: {exc}")
     except ValueError as exc:
         return _osf_read_error(path, code="SV605", message=f"Non-portable JSON value: {exc}")
 
     try:
-        findings = validate_osf_data(raw, path=str(path), verify_hash=verify_hash)
+        findings = validate_osf_data(raw, path=str(path), verify_hash=verify_hash, source_text=text)
     except RecursionError as exc:
         return _osf_read_error(path, code="SV605", message=f"OSF JSON is too deep to validate: {exc}")
     except ValueError as exc:
@@ -463,3 +941,344 @@ def validate_osf_file(path: Path, *, verify_hash: bool = False) -> AuditReport:
         dimensions=default_dimensions(),
         attested_dimensions=_attested_dimensions(raw),
     )
+
+
+_CHECK_GOODNESS = {"fail": 0, "not_checked": 1, "warn": 2, "pass": 3}
+_SOURCE_GOODNESS = {"unavailable": 0, "not_checked": 1, "offline_snapshot": 2, "available": 3}
+
+
+def attestation_is_stronger(dimension: str, attested: str, derived: str) -> bool:
+    """True when the file claims a better result than the verifier derived."""
+
+    scale = _SOURCE_GOODNESS if dimension == "source_availability" else _CHECK_GOODNESS
+    return scale.get(attested, -1) > scale.get(derived, -1)
+
+
+def _stamp_pointer(findings: list[Finding], pointer: str) -> list[Finding]:
+    stamped: list[Finding] = []
+    for finding in findings:
+        details = dict(finding.details)
+        details["pointer"] = pointer
+        stamped.append(
+            Finding(
+                verifier=finding.verifier,
+                severity=finding.severity,
+                message=finding.message,
+                path=finding.path,
+                line=finding.line,
+                column=finding.column,
+                ref=finding.ref,
+                url=finding.url,
+                details=details,
+                code=finding.code,
+            )
+        )
+    return stamped
+
+
+def verify_osf_data(
+    data: object,
+    *,
+    path: str = "<memory>",
+    offline: bool = False,
+    lock: dict | None = None,
+) -> AuditReport:
+    """Derive verification dimensions for passages, Strong's steps, and rabbinic notes.
+
+    ``osf validate`` checks the document shape. This checks the citations inside
+    it and compares them with ``evidence.dimensions``. A file that attests a
+    stronger result than the one derived here is ``SV608``.
+    """
+
+    from scripture_verify.audit import derive_dimensions
+    from scripture_verify.scripture import find_scripture_refs, scripture_findings
+    from scripture_verify.sefaria import SefariaClient, check_sefaria
+    from scripture_verify.strongs import check_strongs, load_lexicon
+
+    if not isinstance(data, dict):
+        return AuditReport(
+            files=[path],
+            findings=[
+                Finding(
+                    verifier="osf",
+                    severity=ERROR,
+                    code="SV601",
+                    message="OSF document root must be a JSON object.",
+                    path=path,
+                )
+            ],
+            dimensions=default_dimensions(),
+        )
+    findings: list[Finding] = []
+    checked: dict[str, list[str]] = {key: [] for key in default_dimensions()}
+
+    def remember(dimension: str, pointer: str) -> None:
+        if pointer not in checked[dimension]:
+            checked[dimension].append(pointer)
+
+    passages = data.get("passages")
+    checked_scripture = isinstance(passages, list) and bool(passages)
+    if isinstance(passages, list):
+        for index, passage in enumerate(passages):
+            if not isinstance(passage, dict):
+                continue
+            reference = passage.get("reference")
+            pointer = f"/passages/{index}/reference"
+            remember("reference_exists", pointer)
+            if not isinstance(reference, str) or not reference.strip():
+                findings.append(
+                    Finding(
+                        verifier="scripture",
+                        severity=ERROR,
+                        code="SV101",
+                        message="OSF passage reference is missing.",
+                        path=path,
+                        details={"pointer": pointer},
+                    )
+                )
+                continue
+            refs = find_scripture_refs(reference)
+            parsed = scripture_findings(refs, path)
+            if not parsed and not refs:
+                parsed = [
+                    Finding(
+                        verifier="scripture",
+                        severity=ERROR,
+                        code="SV101",
+                        message=f"Could not parse scripture reference {reference!r}.",
+                        path=path,
+                        ref=reference,
+                    )
+                ]
+            findings.extend(_stamp_pointer(parsed, pointer))
+
+    lexicon = load_lexicon()
+    studies = data.get("word_studies")
+    checked_strongs = False
+    if isinstance(studies, list):
+        for study_index, study in enumerate(studies):
+            if not isinstance(study, dict) or not isinstance(study.get("steps"), list):
+                continue
+            for step_index, step in enumerate(study["steps"]):
+                if not isinstance(step, dict) or not isinstance(step.get("strong"), str):
+                    continue
+                checked_strongs = True
+                strong = step["strong"]
+                gloss = step.get("gloss") if isinstance(step.get("gloss"), str) else ""
+                sample = f"{gloss} ({strong})" if gloss else strong
+                pointer = f"/word_studies/{study_index}/steps/{step_index}/strong"
+                remember("lexical_occurrence", pointer)
+                findings.extend(_stamp_pointer(check_strongs(sample, path, lexicon), pointer))
+
+    notes = data.get("rabbinic_notes")
+    checked_sefaria = False
+    client = None
+    if isinstance(notes, list) and any(isinstance(item, dict) and isinstance(item.get("citation"), str) for item in notes):
+        checked_sefaria = True
+        client = SefariaClient(offline=offline, lock=lock)
+    if client is not None and isinstance(notes, list):
+        for index, note in enumerate(notes):
+            if not isinstance(note, dict) or not isinstance(note.get("citation"), str):
+                continue
+            citation = note["citation"]
+            pointer = f"/rabbinic_notes/{index}/citation"
+            remember("reference_exists", pointer)
+            remember("source_availability", pointer)
+            parsed = check_sefaria(citation, path, client)
+            if not parsed:
+                parsed = [
+                    Finding(
+                        verifier="sefaria",
+                        severity=ERROR,
+                        code="SV401",
+                        message=f"Could not parse rabbinic citation {citation!r}.",
+                        path=path,
+                        ref=citation,
+                    )
+                ]
+            findings.extend(_stamp_pointer(parsed, pointer))
+
+    dimensions = derive_dimensions(
+        findings,
+        scripture=checked_scripture or checked_sefaria,
+        sefaria=checked_sefaria,
+        strongs=checked_strongs,
+        offline=offline,
+    )
+    attested, _evidence_findings = describe_evidence(data, path)
+    if attested is not None:
+        for key, claimed in attested.items():
+            derived = dimensions.get(key, "not_checked")
+            if not attestation_is_stronger(key, claimed, derived):
+                continue
+            findings.append(
+                Finding(
+                    verifier="osf",
+                    severity=WARNING,
+                    code="SV608",
+                    message=(
+                        f"OSF evidence.dimensions.{key} attests {claimed}, "
+                        f"which is stronger than the derived result {derived}."
+                    ),
+                    path=path,
+                    details={
+                        "pointer": f"/evidence/dimensions/{key}",
+                        "dimension": key,
+                        "attested": claimed,
+                        "derived": derived,
+                    },
+                )
+            )
+    return AuditReport(
+        files=[path],
+        findings=findings,
+        dimensions=dimensions,
+        observed_dimensions=dict(dimensions),
+        effective_dimensions=dict(dimensions),
+        attested_dimensions=attested,
+        dimension_pointers=checked,
+    )
+
+
+def verify_osf_file(
+    path: Path,
+    *,
+    offline: bool = False,
+    lock: dict | None = None,
+) -> AuditReport:
+    """Read an OSF file and derive its verification dimensions."""
+
+    try:
+        text = normalize_osf_text(read_utf8_bounded(path, OSF_MAX_BYTES))
+    except UnicodeError as exc:
+        return _osf_read_error(path, code="SV605", message=f"Could not decode OSF JSON file {path}: {exc}")
+    except (OSError, ValueError) as exc:
+        return _osf_read_error(path, code="SV601", message=f"Could not parse OSF JSON file {path}: {exc}")
+    try:
+        data = loads_osf_json(text)
+    except OsfJsonError as exc:
+        return _osf_read_error(path, code=exc.code, message=exc.args[0])
+    except (json.JSONDecodeError, ValueError, RecursionError) as exc:
+        code = "SV605" if not isinstance(exc, json.JSONDecodeError) else "SV601"
+        return _osf_read_error(path, code=code, message=f"Could not parse OSF JSON file {path}: {exc}")
+    return verify_osf_data(data, path=str(path), offline=offline, lock=lock)
+
+
+def conformance_record(path: Path, *, root: Path | None = None) -> dict:
+    """Describe one OSF fixture for ``osf/v1/conformance/expected.json``.
+
+    ``schema_valid`` is the JSON Schema result. ``semantic_errors`` are the
+    error codes ``osf validate`` reports, including byte and depth limits.
+    ``canonical_sha256`` is the RFC 8785 digest of the hash payload when the
+    value can be serialized. It stays present for the ``large-1e16`` JCS
+    vector's OSF twin even though OSF rejects that number.
+    """
+
+    base = root or path.parents[1]
+    try:
+        relative = path.resolve().relative_to(base.resolve()).as_posix()
+    except ValueError:
+        relative = path.name
+    record: dict = {
+        "path": relative,
+        "schema_valid": False,
+        "semantic_errors": [],
+        "json_pointers": [],
+        "canonical_sha256": None,
+        "hash_status": "absent",
+        "integrity_status": "fail",
+        "outcome": "fail",
+    }
+    try:
+        blob = path.read_bytes()
+    except OSError as exc:
+        record["semantic_errors"] = ["SV601"]
+        record["integrity_status"] = "read"
+        record["hash_status"] = "not-checked"
+        record["outcome"] = "fail"
+        return record
+    oversized = len(blob) > OSF_MAX_BYTES
+    if len(blob) > OSF_MAX_BYTES + 1_000_000:
+        record["semantic_errors"] = ["SV601"]
+        record["hash_status"] = "not-checked"
+        record["integrity_status"] = "size"
+        return record
+    try:
+        text = normalize_osf_text(blob.decode("utf-8"))
+    except UnicodeError:
+        record["semantic_errors"] = ["SV605"]
+        record["hash_status"] = "nonportable"
+        record["integrity_status"] = "encoding"
+        return record
+    try:
+        data = loads_osf_json(text)
+    except (json.JSONDecodeError, RecursionError, ValueError):
+        record["semantic_errors"] = ["SV601"]
+        record["hash_status"] = "not-checked"
+        record["integrity_status"] = "parse"
+        return record
+    try:
+        record["schema_valid"] = not list(osf_schema_validator(load_osf_schema()).iter_errors(data))
+    except ImportError:
+        record["schema_valid"] = False
+    if isinstance(data, dict):
+        try:
+            canonical = canonical_dumps(_hash_payload(data))
+        except JcsError:
+            record["hash_status"] = "nonportable"
+        else:
+            digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+            record["canonical_sha256"] = digest
+            actual = data.get("content_hash")
+            if not isinstance(actual, str):
+                record["hash_status"] = "absent"
+            elif actual in {digest, "sha256:" + digest}:
+                record["hash_status"] = "match"
+            else:
+                legacy = compute_legacy_content_hash(data)
+                record["hash_status"] = "legacy" if legacy is not None and actual == legacy else "mismatch"
+    report = validate_osf_file(path, verify_hash=True)
+    errors: list[str] = []
+    pointers: list[str] = []
+    warnings: list[str] = []
+    for finding in report.findings:
+        pointer = finding.details.get("pointer") if isinstance(finding.details, dict) else None
+        if isinstance(pointer, str) and pointer not in pointers and finding.severity in {ERROR, WARNING}:
+            pointers.append(pointer)
+        if finding.severity == ERROR and finding.code not in errors:
+            errors.append(finding.code)
+        elif finding.severity == WARNING and finding.code not in warnings:
+            warnings.append(finding.code)
+    record["semantic_errors"] = errors
+    record["json_pointers"] = pointers
+    if report.error_count:
+        record["outcome"] = "fail"
+    elif warnings:
+        record["outcome"] = "warn"
+    else:
+        record["outcome"] = "pass"
+    if record["outcome"] == "pass":
+        record["integrity_status"] = "ok"
+    elif oversized:
+        record["integrity_status"] = "size"
+    elif max_container_depth(text) > OSF_MAX_DEPTH:
+        record["integrity_status"] = "depth"
+    elif "SV605" in errors:
+        record["integrity_status"] = "nonportable"
+    elif "SV604" in errors:
+        record["integrity_status"] = "duplicate"
+    elif "SV603" in errors:
+        record["integrity_status"] = "reference"
+    elif record["hash_status"] == "legacy":
+        record["integrity_status"] = "legacy-hash"
+    elif record["hash_status"] == "mismatch" and "SV602" in errors:
+        record["integrity_status"] = "hash-mismatch"
+    elif not record["schema_valid"]:
+        record["integrity_status"] = "schema"
+    elif "SV607" in warnings:
+        record["integrity_status"] = "nfc"
+    elif record["outcome"] == "warn":
+        record["integrity_status"] = "warn"
+    else:
+        record["integrity_status"] = "fail"
+    return record

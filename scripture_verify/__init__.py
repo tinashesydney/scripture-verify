@@ -1,6 +1,6 @@
 """Verify scripture quotations, rabbinic citations, Strong's numbers, and OSF v1 studies.
 
-Version 2.4.0.
+The package version lives in ``scripture_verify.version``.
 """
 
 from __future__ import annotations
@@ -22,6 +22,7 @@ __all__ = [
     "check_compliance",
     "check_strongs",
     "compute_content_hash",
+    "derive_dimensions",
     "detect_rabbinic",
     "get_profile",
     "get_rule",
@@ -44,6 +45,7 @@ _LAZY: dict[str, tuple[str, str]] = {
     "check_compliance": ("scripture_verify.compliance", "check_compliance"),
     "check_strongs": ("scripture_verify.strongs", "check_strongs"),
     "compute_content_hash": ("scripture_verify.osf", "compute_content_hash"),
+    "derive_dimensions": ("scripture_verify.audit", "derive_dimensions"),
     "detect_rabbinic": ("scripture_verify.sefaria", "detect_rabbinic"),
     "get_profile": ("scripture_verify.profiles", "get_profile"),
     "get_rule": ("scripture_verify.diagnostics", "get_rule"),

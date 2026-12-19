@@ -1,0 +1,43 @@
+{
+  "osf_version": "1.0",
+  "id": "conformance-1e16",
+  "title": "conformance-1e16",
+  "language": "en",
+  "sources": [
+    {
+      "id": "nasb",
+      "label": "NASB 2020",
+      "type": "scripture",
+      "license": "Permission"
+    }
+  ],
+  "evidence": {
+    "verifier": "scripture-verify",
+    "verifier_version": "2.5.0",
+    "dimensions": {
+      "reference_exists": "pass",
+      "quotation_match": "not_checked",
+      "lexical_occurrence": "pass",
+      "permissions_status": "pass",
+      "source_availability": "offline_snapshot"
+    }
+  },
+  "rights": {
+    "scripture_translation": "NASB 2020",
+    "publisher_profile": "lockman-nasb",
+    "copyright_notice": "Scripture quotations taken from the NASB. Copyright by The Lockman Foundation.",
+    "license": "MIT"
+  },
+  "passages": [
+    {
+      "id": "gen-1-1",
+      "reference": "Genesis 1:1",
+      "book": "Genesis",
+      "text": "In the beginning."
+    }
+  ],
+  "word_studies": [],
+  "rabbinic_notes": [],
+  "content_hash": "sha256:3c6ed5f05548c0fc01d33332c3ef32b11d528157655b112d8972ebc0c2f7b0b1",
+  "counters": {"exponent": 1e16}
+}

@@ -10,8 +10,9 @@ from pathlib import Path
 
 from scripture_verify.audit import MAX_BYTES, AuditOptions, audit_path, audit_paths
 from scripture_verify.cache import ResultCache
+from scripture_verify.config import load_project_config
 from scripture_verify.canon import BOOKS, USFM_CODE
-from scripture_verify.diagnostics import ADVISORY_WARNING_CODES, DIAGNOSTICS
+from scripture_verify.diagnostics import ADVISORY_WARNING_CODES, DIAGNOSTICS, get_rule
 from scripture_verify.jcs import JcsError, jcs_self_check
 from scripture_verify.models import WARNING, AuditReport, default_dimensions
 from scripture_verify.osf import (
@@ -20,8 +21,12 @@ from scripture_verify.osf import (
     _bounded_json_int,
     compute_content_hash,
     load_osf_schema,
+    OsfJsonError,
+    loads_osf_json,
     max_container_depth,
+    normalize_osf_text,
     validate_osf_file,
+    verify_osf_file,
 )
 from scripture_verify.profiles import PROFILES, list_profiles
 from scripture_verify.report import emit_report
@@ -30,6 +35,7 @@ from scripture_verify.sefaria import (
     SefariaClient,
     build_sefaria_lock,
     load_offline_snapshot,
+    load_sefaria_lock,
 )
 from scripture_verify.textutil import configure_utf8_stdio, read_utf8_bounded, write_stdout
 from scripture_verify.version import __version__
@@ -74,7 +80,8 @@ def build_parser() -> ScriptureArgumentParser:
     )
     shared.add_argument(
         "--strict",
-        action="store_true",
+        action=argparse.BooleanOptionalAction,
+        default=False,
         help=(
             "exit 1 on errors, 2 on warnings other than advisory SV504, "
             "or 4 when external sources are unavailable"
@@ -130,7 +137,12 @@ def build_parser() -> ScriptureArgumentParser:
         help="report an error when no copyright or permission notice is present",
     )
     network = argparse.ArgumentParser(add_help=False)
-    network.add_argument("--offline", action="store_true", help="use cache and bundled snapshot only; do not call Sefaria")
+    network.add_argument(
+        "--offline",
+        action=argparse.BooleanOptionalAction,
+        default=False,
+        help="use cache and bundled snapshot only; do not call Sefaria",
+    )
     network.add_argument(
         "--cache",
         type=Path,
@@ -196,6 +208,18 @@ def build_parser() -> ScriptureArgumentParser:
     osf_val = osf_sub.add_parser("validate", parents=[shared], help="validate OSF v1 study JSON files")
     osf_val.add_argument("paths", nargs="+", type=Path, help="OSF v1 JSON files")
     osf_val.add_argument("--verify-hash", action="store_true", help="verify content_hash matches RFC 8785 canonical JSON")
+    osf_verify = osf_sub.add_parser(
+        "verify",
+        parents=[shared, network],
+        help="derive verification dimensions for passages, Strong's steps, and rabbinic notes",
+    )
+    osf_verify.add_argument("paths", nargs="+", type=Path, help="OSF v1 JSON files")
+    osf_verify.add_argument(
+        "--lock",
+        type=Path,
+        default=None,
+        help="Sefaria lockfile. With --offline, a citation missing from the file is SV404.",
+    )
     osf_hash = osf_sub.add_parser("hash", help="print or write the RFC 8785 content_hash")
     osf_hash.add_argument("path", type=Path, help="OSF v1 JSON file")
     osf_hash.add_argument("--write", action="store_true", help="store the hash in the file's content_hash field")
@@ -225,7 +249,27 @@ def build_parser() -> ScriptureArgumentParser:
 
     profiles_cmd = sub.add_parser("profiles", help="list dated publisher quotation profiles")
     profiles_cmd.add_argument("--format", choices=("text", "json"), default="text")
+
+    explain = sub.add_parser("explain", help="print one diagnostic code, including its fix hint")
+    explain.add_argument("code", help="diagnostic code, for example SV101")
+    explain.add_argument("--format", choices=("text", "json"), default="text")
     return parser
+
+
+def _apply_config_defaults(parser: argparse.ArgumentParser, config: dict[str, object]) -> None:
+    """Set parser defaults from project config. Explicit CLI flags still win."""
+
+    def visit(node: argparse.ArgumentParser) -> None:
+        dests = {action.dest for action in node._actions}
+        chosen = {key: value for key, value in config.items() if key in dests}
+        if chosen:
+            node.set_defaults(**chosen)
+        for action in node._actions:
+            if isinstance(action, argparse._SubParsersAction):
+                for child in action.choices.values():
+                    visit(child)
+
+    visit(parser)
 
 
 def _normalize_argv(argv: list[str]) -> list[str]:
@@ -493,18 +537,31 @@ def _combine(reports: list[AuditReport]) -> AuditReport:
         for report in reports
         if report.attested_dimensions
     ]
+    pointers: dict[str, list[str]] = {}
+    for report in reports:
+        for key, values in report.dimension_pointers.items():
+            bucket = pointers.setdefault(key, [])
+            for value in values:
+                if value not in bucket:
+                    bucket.append(value)
+    dimensions = reduce_dimensions(reports)
     return AuditReport(
         files=files,
         findings=findings,
-        dimensions=reduce_dimensions(reports),
+        dimensions=dimensions,
+        observed_dimensions=dict(dimensions),
+        effective_dimensions=dict(dimensions),
         file_dimensions=file_dimensions,
         attested_dimensions=reduce_dimensions(attested_sources) if attested_sources else None,
+        dimension_pointers=pointers,
     )
 
 
 def _cmd_osf(args: argparse.Namespace) -> int:
     if args.osf_command == "hash":
         return _cmd_osf_hash(args)
+    if args.osf_command == "verify":
+        return _cmd_osf_verify(args)
     if args.osf_command != "validate":
         return EXIT_USAGE
     reports: list[AuditReport] = []
@@ -520,12 +577,34 @@ def _cmd_osf(args: argparse.Namespace) -> int:
     return _exit_for(report, strict=args.strict, fail_on=args.fail_on)
 
 
+def _cmd_osf_verify(args: argparse.Namespace) -> int:
+    reports: list[AuditReport] = []
+    lock_entries = None
+    if args.lock is not None:
+        if not args.lock.is_file():
+            print(f"lockfile not found: {args.lock}", file=sys.stderr)
+            return EXIT_USAGE
+        try:
+            lock_entries = load_sefaria_lock(args.lock)
+        except ValueError as exc:
+            print(str(exc), file=sys.stderr)
+            return EXIT_USAGE
+    for path in args.paths:
+        missing = _require_path(path)
+        if missing is not None:
+            return missing
+        reports.append(verify_osf_file(path, offline=args.offline, lock=lock_entries))
+    report = _combine(reports)
+    _emit(report, args)
+    return _exit_for(report, strict=args.strict, fail_on=args.fail_on)
+
+
 def _cmd_osf_hash(args: argparse.Namespace) -> int:
     missing = _require_path(args.path)
     if missing is not None:
         return missing
     try:
-        text = read_utf8_bounded(args.path, OSF_MAX_BYTES)
+        text = normalize_osf_text(read_utf8_bounded(args.path, OSF_MAX_BYTES))
     except UnicodeError as exc:
         print(f"Could not parse OSF JSON file {args.path}: {exc}", file=sys.stderr)
         return EXIT_USAGE
@@ -536,13 +615,16 @@ def _cmd_osf_hash(args: argparse.Namespace) -> int:
         print(f"OSF document exceeds the nesting limit of {OSF_MAX_DEPTH}.", file=sys.stderr)
         return EXIT_USAGE
     try:
-        data = json.loads(text, parse_int=_bounded_json_int)
+        data = loads_osf_json(text)
     except RecursionError as exc:
         print(f"SV605: OSF JSON is too deep to validate: {exc}", file=sys.stderr)
         return EXIT_ERRORS
     except json.JSONDecodeError as exc:
         print(f"Could not parse OSF JSON file {args.path}: {exc}", file=sys.stderr)
         return EXIT_USAGE
+    except OsfJsonError as exc:
+        print(f"{exc.code}: {exc}", file=sys.stderr)
+        return EXIT_ERRORS if exc.code == "SV605" else EXIT_USAGE
     except ValueError as exc:
         print(f"SV605: {exc}", file=sys.stderr)
         return EXIT_ERRORS
@@ -638,7 +720,7 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
         add("rfc8785", True, "32.0, -0.0, 1e-7, and 1e16 match")
     except JcsError as exc:
         add("rfc8785", False, str(exc))
-    needed = {"SV504", "SV404", "SV603", "SV604", "SV605", "SV606"}
+    needed = {"SV504", "SV404", "SV603", "SV604", "SV605", "SV606", "SV607", "SV608", "SV702"}
     add("diagnostics", needed <= set(DIAGNOSTICS), " ".join(sorted(needed)))
     ok = all(item["ok"] for item in checks)
     if args.format == "json":
@@ -659,6 +741,37 @@ def _cmd_mcp(args: argparse.Namespace) -> int:
     set_allow_dirs(list(args.allow_dir) if args.allow_dir else [Path.cwd()])
     set_allow_network(bool(args.allow_network))
     return mcp_main()
+
+
+def _cmd_explain(args: argparse.Namespace) -> int:
+    code = str(args.code).strip().upper()
+    rule = get_rule(code)
+    if rule is None:
+        print(f"Unknown diagnostic code: {args.code}", file=sys.stderr)
+        return EXIT_WARNINGS
+    payload = {
+        "code": rule.code,
+        "name": rule.name,
+        "level": rule.default_level,
+        "category": rule.category,
+        "short_description": rule.short_description,
+        "full_description": rule.full_description,
+        "help": rule.help_text,
+        "fix_hint": rule.fix_hint,
+    }
+    if args.format == "json":
+        write_stdout(json.dumps(payload, indent=2, ensure_ascii=False) + "\n")
+        return EXIT_OK
+    print(f"{rule.code} {rule.name}")
+    print(f"Level: {rule.default_level}")
+    print(f"Category: {rule.category}")
+    print(rule.short_description)
+    if rule.full_description:
+        print(rule.full_description)
+    if rule.help_text:
+        print(rule.help_text)
+    print(f"Fix: {rule.fix_hint}")
+    return EXIT_OK
 
 
 def _cmd_profiles(args: argparse.Namespace) -> int:
@@ -685,6 +798,7 @@ def _cmd_profiles(args: argparse.Namespace) -> int:
 def main(argv: list[str] | None = None) -> int:
     configure_utf8_stdio()
     parser = build_parser()
+    _apply_config_defaults(parser, load_project_config())
     raw = list(sys.argv[1:] if argv is None else argv)
     args = parser.parse_args(_normalize_argv(raw))
     if args.command == "audit":
@@ -703,6 +817,8 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_mcp(args)
     if args.command == "profiles":
         return _cmd_profiles(args)
+    if args.command == "explain":
+        return _cmd_explain(args)
     parser.error(f"unknown command {args.command}")
     return EXIT_USAGE
 

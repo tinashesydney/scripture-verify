@@ -1,0 +1,47 @@
+{
+  "osf_version": "1.0",
+  "id": "conformance-astral",
+  "title": "Astral key order",
+  "language": "en",
+  "sources": [
+    {
+      "id": "nasb",
+      "label": "NASB 2020",
+      "type": "scripture",
+      "license": "Permission"
+    }
+  ],
+  "evidence": {
+    "verifier": "scripture-verify",
+    "verifier_version": "2.5.0",
+    "dimensions": {
+      "reference_exists": "pass",
+      "quotation_match": "not_checked",
+      "lexical_occurrence": "pass",
+      "permissions_status": "pass",
+      "source_availability": "offline_snapshot"
+    }
+  },
+  "rights": {
+    "scripture_translation": "NASB 2020",
+    "publisher_profile": "lockman-nasb",
+    "copyright_notice": "Scripture quotations taken from the NASB. Copyright by The Lockman Foundation.",
+    "license": "MIT"
+  },
+  "passages": [
+    {
+      "id": "gen-1-1",
+      "reference": "Genesis 1:1",
+      "book": "Genesis",
+      "text": "In the beginning."
+    }
+  ],
+  "word_studies": [],
+  "rabbinic_notes": [],
+  "labels": {
+    "a": 3,
+    "😀": 1,
+    "￿": 2
+  },
+  "content_hash": "sha256:37fa466b7a2c183aa7103551383c369220d0242b35f44c5786ea53f48fddaa1e"
+}

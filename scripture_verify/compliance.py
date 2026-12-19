@@ -18,8 +18,6 @@ from scripture_verify.scripture import (
 )
 
 _APOSTROPHE = frozenset("'\u2019\u02bc\u05f3")
-_STRAIGHT_QUOTE = re.compile(r'"([^"]+)"', re.DOTALL)
-_CURLY_QUOTE = re.compile(r"“([^”]+)”", re.DOTALL)
 # A permission notice is a phrase, not a bare token. "ESV" or "copyright" alone
 # does not satisfy SV503. A year, ©, "by", or a standard notice formula does.
 _COPYRIGHT = re.compile(
@@ -87,9 +85,35 @@ def count_words(text: str) -> int:
     return sum(1 for _ in iter_word_spans(text))
 
 
+def _paired_quote_spans(text: str, opener: str, closer: str) -> list[tuple[int, int]]:
+    """Match quote pairs with one forward scan.
+
+    A missing closer stops the search. Retrying every opener against the rest
+    of the manuscript is quadratic for German closers (U+201C without U+201D)
+    and for a run of unclosed curly quotes. The pair must contain at least one
+    character, matching the previous ``+`` quantifier.
+    """
+
+    spans: list[tuple[int, int]] = []
+    cursor = 0
+    open_len = len(opener)
+    close_len = len(closer)
+    while True:
+        start = text.find(opener, cursor)
+        if start < 0:
+            return spans
+        content = start + open_len
+        end = text.find(closer, content)
+        if end < 0:
+            return spans
+        if end > content:
+            spans.append((start, end + close_len))
+        cursor = end + close_len
+
+
 def _quote_spans(text: str) -> list[tuple[int, int]]:
-    spans = [(match.start(), match.end()) for match in _STRAIGHT_QUOTE.finditer(text)]
-    spans.extend((match.start(), match.end()) for match in _CURLY_QUOTE.finditer(text))
+    spans = _paired_quote_spans(text, '"', '"')
+    spans.extend(_paired_quote_spans(text, "“", "”"))
     lines = text.splitlines(keepends=True)
     position = 0
     block_start: int | None = None

@@ -10,7 +10,9 @@ from pathlib import Path
 from scripture_verify.cache import ResultCache
 from scripture_verify.compliance import check_compliance
 from scripture_verify.diagnostics import (
+    DIAGNOSTICS,
     LEXICAL_ERROR_CODES,
+    LEXICAL_WARNING_CODES,
     PERMISSION_ERROR_CODES,
     PERMISSION_WARNING_CODES,
     REFERENCE_ERROR_CODES,
@@ -18,7 +20,7 @@ from scripture_verify.diagnostics import (
 from scripture_verify.models import WARNING, AuditReport, Finding, default_dimensions
 from scripture_verify.sefaria import SefariaClient, check_sefaria, load_sefaria_lock
 from scripture_verify.strongs import check_strongs, load_lexicon
-from scripture_verify.suppress import apply_suppressions
+from scripture_verify.suppress import partition_suppressions, suppression_diagnostics
 
 TEXT_SUFFIXES = {".md", ".markdown", ".txt", ".text", ".json"}
 SKIP_DIRS = {
@@ -123,24 +125,63 @@ def _read(path: Path) -> str:
     return blob.decode("utf-8")
 
 
-def _compute_dimensions(report: AuditReport, options: AuditOptions) -> dict[str, str]:
+def _empty_dimension_counts() -> dict[str, dict[str, int]]:
+    return {
+        key: {
+            "raw_findings_count": 0,
+            "suppressed_findings_count": 0,
+            "active_findings_count": 0,
+        }
+        for key in default_dimensions()
+    }
+
+
+def _count_dimensions(findings: list[Finding], field: str, counts: dict[str, dict[str, int]]) -> None:
+    for finding in findings:
+        rule = DIAGNOSTICS.get(finding.code)
+        if rule is None or rule.category not in counts:
+            continue
+        counts[rule.category][field] += 1
+
+
+def derive_dimensions(
+    findings: list[Finding],
+    *,
+    scripture: bool = True,
+    sefaria: bool = True,
+    strongs: bool = True,
+    offline: bool = False,
+) -> dict[str, str]:
+    """Score each verification dimension from ``findings`` alone.
+
+    A dimension that was not asked to run, or that had nothing to look up,
+    stays ``not_checked``. Offline mode does not by itself mean
+    ``offline_snapshot``: that value requires a snapshot hit (``SV402``).
+    A lock miss (``SV404``) with no snapshot hit stays ``not_checked``.
+    ``quotation_match`` stays ``not_checked`` because bounds mode does not
+    compare quotation text with an edition corpus.
+    """
+
     dims = default_dimensions()
 
-    if options.scripture or options.sefaria:
+    if scripture or sefaria:
         ref_errors = [
-            f for f in report.findings
-            if f.severity == "error" and f.code in REFERENCE_ERROR_CODES
+            finding
+            for finding in findings
+            if finding.severity == "error" and finding.code in REFERENCE_ERROR_CODES
         ]
         dims["reference_exists"] = "fail" if ref_errors else "pass"
 
-    if options.scripture:
+    if scripture:
         perm_errors = [
-            f for f in report.findings
-            if f.severity == "error" and f.code in PERMISSION_ERROR_CODES
+            finding
+            for finding in findings
+            if finding.severity == "error" and finding.code in PERMISSION_ERROR_CODES
         ]
         perm_warns = [
-            f for f in report.findings
-            if f.severity == "warning" and f.code in PERMISSION_WARNING_CODES
+            finding
+            for finding in findings
+            if finding.severity == "warning" and finding.code in PERMISSION_WARNING_CODES
         ]
         if perm_errors:
             dims["permissions_status"] = "fail"
@@ -148,26 +189,50 @@ def _compute_dimensions(report: AuditReport, options: AuditOptions) -> dict[str,
             dims["permissions_status"] = "warn"
         else:
             dims["permissions_status"] = "pass"
-        # Quotation text-match against an edition corpus is not performed in bounds/quota mode
         dims["quotation_match"] = "not_checked"
 
-    if options.strongs:
+    if strongs:
         lex_errors = [
-            f for f in report.findings
-            if f.severity == "error" and f.code in LEXICAL_ERROR_CODES
+            finding
+            for finding in findings
+            if finding.severity == "error" and finding.code in LEXICAL_ERROR_CODES
         ]
-        dims["lexical_occurrence"] = "fail" if lex_errors else "pass"
-
-    if options.sefaria:
-        unavail = [f for f in report.findings if f.code == "SV403"]
-        if unavail:
-            dims["source_availability"] = "unavailable"
-        elif options.offline:
-            dims["source_availability"] = "offline_snapshot"
+        lex_warns = [
+            finding
+            for finding in findings
+            if finding.severity == "warning" and finding.code in LEXICAL_WARNING_CODES
+        ]
+        if lex_errors:
+            dims["lexical_occurrence"] = "fail"
+        elif lex_warns:
+            dims["lexical_occurrence"] = "warn"
         else:
-            dims["source_availability"] = "available"
+            dims["lexical_occurrence"] = "pass"
+
+    if sefaria:
+        verified = any(finding.code == "SV402" for finding in findings)
+        unavailable = any(finding.code == "SV403" for finding in findings)
+        if unavailable:
+            dims["source_availability"] = "unavailable"
+        elif verified:
+            dims["source_availability"] = "offline_snapshot" if offline else "available"
+        else:
+            dims["source_availability"] = "not_checked"
 
     return dims
+
+
+verification_dimensions = derive_dimensions
+
+
+def _compute_dimensions(findings: list[Finding], options: AuditOptions) -> dict[str, str]:
+    return derive_dimensions(
+        findings,
+        scripture=options.scripture,
+        sefaria=options.sefaria,
+        strongs=options.strongs,
+        offline=options.offline,
+    )
 
 
 def audit_paths(paths: list[Path], options: AuditOptions | None = None) -> AuditReport:
@@ -220,7 +285,10 @@ def audit_paths(paths: list[Path], options: AuditOptions | None = None) -> Audit
             )
         )
     if empty_dirs and not files:
-        report.dimensions = _compute_dimensions(report, options)
+        report.observed_dimensions = _compute_dimensions(report.findings, options)
+        report.effective_dimensions = dict(report.observed_dimensions)
+        report.dimensions = dict(report.effective_dimensions)
+        report.dimension_counts = _empty_dimension_counts()
         return report
 
     lexicon = load_lexicon(options.lexicon) if options.strongs else None
@@ -239,6 +307,8 @@ def audit_paths(paths: list[Path], options: AuditOptions | None = None) -> Audit
             lock=lock_entries,
         )
     total_bytes = 0
+    raw_findings: list[Finding] = []
+    suppressed_findings: list[Finding] = []
     for item in files:
         label = str(item)
         try:
@@ -281,7 +351,8 @@ def audit_paths(paths: list[Path], options: AuditOptions | None = None) -> Audit
                 )
             )
             continue
-        file_findings: list[Finding] = []
+        produced: list[Finding] = []
+        compliance = None
         if options.scripture:
             compliance = check_compliance(
                 text,
@@ -292,17 +363,31 @@ def audit_paths(paths: list[Path], options: AuditOptions | None = None) -> Audit
                 profile=options.profile,
                 versification=options.versification,
             )
-            compliance.findings = apply_suppressions(compliance.findings, text)
+            produced.extend(compliance.findings)
             report.compliance.append(compliance)
-            file_findings.extend(compliance.findings)
         if options.sefaria and client is not None:
-            file_findings.extend(apply_suppressions(check_sefaria(text, label, client), text))
+            produced.extend(check_sefaria(text, label, client))
         if options.strongs and lexicon is not None:
-            file_findings.extend(apply_suppressions(check_strongs(text, label, lexicon), text))
-        report.findings.extend(file_findings)
+            produced.extend(check_strongs(text, label, lexicon))
+        file_active, file_suppressed = partition_suppressions(produced, text)
+        file_active.extend(suppression_diagnostics(text, produced, label))
+        if compliance is not None:
+            active_ids = {id(item) for item in file_active}
+            compliance.findings = [item for item in compliance.findings if id(item) in active_ids]
+        raw_findings.extend(produced)
+        suppressed_findings.extend(file_suppressed)
+        report.findings.extend(file_active)
     if options.cache is not None:
         options.cache.save()
-    report.dimensions = _compute_dimensions(report, options)
+    counts = _empty_dimension_counts()
+    _count_dimensions(raw_findings, "raw_findings_count", counts)
+    _count_dimensions(suppressed_findings, "suppressed_findings_count", counts)
+    _count_dimensions(report.findings, "active_findings_count", counts)
+    report.observed_dimensions = _compute_dimensions(raw_findings, options)
+    report.effective_dimensions = _compute_dimensions(report.findings, options)
+    report.dimensions = dict(report.effective_dimensions)
+    report.dimension_counts = counts
+    report.suppressed_findings = suppressed_findings
     return report
 
 

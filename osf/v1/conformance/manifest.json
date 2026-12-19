@@ -2,9 +2,39 @@
   "description": "Expected scripture-verify outcome for each OSF v1 conformance fixture. outcome pass means no errors; warn means no errors and the named warning; fail means the named error is present.",
   "fixtures": [
     {
+      "path": "invalid/bounds-id-plus.json",
+      "outcome": "fail",
+      "code": "SV601",
+      "severity": "error"
+    },
+    {
+      "path": "invalid/bounds-items-plus.json",
+      "outcome": "fail",
+      "code": "SV601",
+      "severity": "error"
+    },
+    {
+      "path": "invalid/bounds-prose-plus.json",
+      "outcome": "fail",
+      "code": "SV601",
+      "severity": "error"
+    },
+    {
+      "path": "invalid/bytes-5000001.json",
+      "outcome": "fail",
+      "code": "SV601",
+      "severity": "error"
+    },
+    {
       "path": "invalid/dangling-topic-id.json",
       "outcome": "fail",
       "code": "SV603",
+      "severity": "error"
+    },
+    {
+      "path": "invalid/depth-33.json",
+      "outcome": "fail",
+      "code": "SV605",
       "severity": "error"
     },
     {
@@ -12,6 +42,12 @@
       "outcome": "fail",
       "code": "SV604",
       "severity": "error"
+    },
+    {
+      "path": "invalid/hebrew-nfd.json",
+      "outcome": "warn",
+      "code": "SV607",
+      "severity": "warning"
     },
     {
       "path": "invalid/legacy-hash.json",
@@ -32,7 +68,31 @@
       "severity": "error"
     },
     {
+      "path": "invalid/nonportable-1e16-decimal.json",
+      "outcome": "fail",
+      "code": "SV605",
+      "severity": "error"
+    },
+    {
+      "path": "invalid/nonportable-1e16.json",
+      "outcome": "fail",
+      "code": "SV605",
+      "severity": "error"
+    },
+    {
+      "path": "invalid/nonportable-1e21.json",
+      "outcome": "fail",
+      "code": "SV605",
+      "severity": "error"
+    },
+    {
       "path": "invalid/nonportable-integer.json",
+      "outcome": "fail",
+      "code": "SV605",
+      "severity": "error"
+    },
+    {
+      "path": "invalid/nonportable-neg-1e16.json",
       "outcome": "fail",
       "code": "SV605",
       "severity": "error"
@@ -72,6 +132,48 @@
       "outcome": "fail",
       "code": "SV603",
       "severity": "error"
+    },
+    {
+      "path": "valid/astral-keys.json",
+      "outcome": "pass",
+      "code": "SV601",
+      "severity": "info"
+    },
+    {
+      "path": "valid/bounds-id.json",
+      "outcome": "pass",
+      "code": "SV601",
+      "severity": "info"
+    },
+    {
+      "path": "valid/bounds-items.json",
+      "outcome": "pass",
+      "code": "SV601",
+      "severity": "info"
+    },
+    {
+      "path": "valid/bounds-prose.json",
+      "outcome": "pass",
+      "code": "SV601",
+      "severity": "info"
+    },
+    {
+      "path": "valid/bytes-5000000.json",
+      "outcome": "pass",
+      "code": "SV601",
+      "severity": "info"
+    },
+    {
+      "path": "valid/depth-32.json",
+      "outcome": "pass",
+      "code": "SV601",
+      "severity": "info"
+    },
+    {
+      "path": "valid/hebrew-nfc.json",
+      "outcome": "pass",
+      "code": "SV601",
+      "severity": "info"
     },
     {
       "path": "valid/minimal.json",

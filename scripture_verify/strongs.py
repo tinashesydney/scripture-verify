@@ -14,7 +14,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from scripture_verify.lexicon_data import CORE_ROWS
-from scripture_verify.models import ERROR, INFO, Finding
+from scripture_verify.diagnostics import emitted_severity
+from scripture_verify.models import Finding
 from scripture_verify.textutil import prepare_text
 
 HEBREW_MAX = 8674
@@ -41,8 +42,12 @@ _GLOSS_FUNCTION = {
     "an",
     "and",
     "as",
+    "by",
     "called",
     "for",
+    "from",
+    "in",
+    "into",
     "greek",
     "hebrew",
     "is",
@@ -301,7 +306,7 @@ def check_strongs(text: str, path: str, lexicon: dict[str, Lexeme] | None = None
         findings.append(
             Finding(
                 verifier="strongs",
-                severity=ERROR,
+                severity=emitted_severity("SV305"),
                 code="SV305",
                 message=f"Malformed Strong's number {raw!r}.",
                 path=path,
@@ -318,7 +323,7 @@ def check_strongs(text: str, path: str, lexicon: dict[str, Lexeme] | None = None
         findings.append(
             Finding(
                 verifier="strongs",
-                severity=ERROR,
+                severity=emitted_severity("SV305"),
                 code="SV305",
                 message=f"Malformed Strong's number {raw!r}.",
                 path=path,
@@ -344,7 +349,7 @@ def check_strongs(text: str, path: str, lexicon: dict[str, Lexeme] | None = None
             findings.append(
                 Finding(
                     verifier="strongs",
-                    severity=ERROR,
+                    severity=emitted_severity("SV301"),
                     code="SV301",
                     message=f"{canonical} is outside the {kind} Strong's range {language}1–{language}{limit}.",
                     path=path,
@@ -360,7 +365,7 @@ def check_strongs(text: str, path: str, lexicon: dict[str, Lexeme] | None = None
                 findings.append(
                     Finding(
                         verifier="strongs",
-                        severity=ERROR,
+                        severity=emitted_severity("SV304"),
                         code="SV304",
                         message=(
                             f"{canonical} is an invalid/unassigned Strong's number ({denied}). "
@@ -379,10 +384,10 @@ def check_strongs(text: str, path: str, lexicon: dict[str, Lexeme] | None = None
             findings.append(
                 Finding(
                     verifier="strongs",
-                    severity=ERROR,
+                    severity=emitted_severity("SV302"),
                     code="SV302",
                     message=(
-                        f"Suspicious gloss for {canonical} ({lexeme.transliteration}, {lexeme.gloss}): "
+                        f"Suspicious gloss for {canonical} ({lexeme.lemma}, {lexeme.transliteration}, {lexeme.gloss}): "
                         f"{gloss!r} does not match the lexicon."
                     ),
                     path=path,
@@ -392,27 +397,20 @@ def check_strongs(text: str, path: str, lexicon: dict[str, Lexeme] | None = None
                 )
             )
             continue
-        if lexeme and gloss:
-            message = f"{canonical} {lexeme.lemma} ({lexeme.transliteration}) matches gloss {gloss!r}."
-        elif lexeme:
-            message = (
-                f"{canonical} {lexeme.lemma} ({lexeme.transliteration}, {lexeme.gloss}) is in range."
-            )
-        else:
-            message = (
-                f"{canonical} is within the {kind} range {language}1–{language}{limit}. "
-                "It is not in the bundled core lexicon, so no gloss was checked."
-            )
+        if lexeme:
+            continue
         findings.append(
             Finding(
                 verifier="strongs",
-                severity=INFO,
-                code="SV303" if not lexeme else "SV302",
-                message=message,
+                severity=emitted_severity("SV303"),
+                code="SV303",
+                message=(
+                    f"{canonical} is within the {kind} range {language}1–{language}{limit}. "
+                    "It is not in the bundled core lexicon, so no gloss was checked."
+                ),
                 path=path,
                 line=line,
                 ref=canonical,
-                details={"lemma": lexeme.lemma, "gloss": lexeme.gloss} if lexeme else {},
             )
         )
     return findings
