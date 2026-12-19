@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from pathlib import Path
 
-from scripture_verify.cache import ResultCache, cache_key
+from scripture_verify.cache import ResultCache, cache_key, sanitize_lookup_record
 from scripture_verify.canon import ALIAS_INDEX, BY_NAME, normalize_alias
 from scripture_verify.models import ERROR, INFO, WARNING, Finding
 from scripture_verify.scripture import ScriptureRef, parse_ref_at
@@ -1056,8 +1056,9 @@ def load_sefaria_lock(path: Path) -> dict[str, dict]:
         raise ValueError(f"Sefaria lockfile {path} entries must be a JSON object.")
     normalized: dict[str, dict] = {}
     for key, value in entries.items():
-        if isinstance(value, dict):
-            normalized[cache_key(str(key))] = value
+        cleaned = sanitize_lookup_record(value)
+        if cleaned is not None:
+            normalized[cache_key(str(key))] = cleaned
     return normalized
 
 

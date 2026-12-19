@@ -42,8 +42,9 @@ from scripture_verify.version import __version__
 
 MAX_OSF_BYTES = OSF_MAX_BYTES
 MAX_TEXT_CHARS = 2_000_000
-MAX_RPC_CHARS = 12_000_000
+MAX_LINE_BYTES = 8_000_000
 _ALLOW_DIRS: list[Path] | None = None
+_ALLOW_NETWORK = False
 
 
 class InputError(ValueError):
@@ -55,6 +56,13 @@ SERVER_INFO = {
 }
 
 PROTOCOL_VERSION = "2025-06-18"
+
+def set_allow_network(enabled: bool) -> None:
+    """Permit ``verify_references`` to leave the offline snapshot."""
+
+    global _ALLOW_NETWORK
+    _ALLOW_NETWORK = bool(enabled)
+
 
 def set_allow_dirs(paths: list[Path]) -> None:
     """Restrict ``validate_osf_study`` file reads to these directories."""
@@ -70,6 +78,8 @@ def allow_dirs() -> list[Path]:
 def resolve_osf_path(raw: str, roots: list[Path] | None = None) -> Path:
     """Resolve an OSF path inside ``roots``, accepting only ``.json`` files up to 5 MB."""
 
+    if raw.startswith("\\") or raw.startswith("//"):
+        raise InputError("OSF path is not allowed.")
     path = Path(raw)
     if path.suffix.lower() != ".json":
         raise InputError("OSF path must be a .json file.")
@@ -257,14 +267,19 @@ def _study_within_budget(study: object) -> None:
         raise InputError(f"OSF study exceeds the {MAX_OSF_BYTES} byte limit.")
 
 
-def _osf_report(findings, dimensions: dict[str, str]) -> dict[str, Any]:
+def _osf_report(findings, attested: dict[str, str] | None) -> dict[str, Any]:
+    from scripture_verify.models import default_dimensions
+
     errors = [finding for finding in findings if finding.severity == ERROR]
-    return {
+    payload: dict[str, Any] = {
         "valid": len(errors) == 0,
         "error_count": len(errors),
-        "dimensions": dimensions,
+        "dimensions": default_dimensions(),
         "findings": [finding.to_dict() for finding in findings],
     }
+    if attested is not None:
+        payload["attested_dimensions"] = attested
+    return payload
 
 
 def handle_tool_call(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
@@ -272,7 +287,7 @@ def handle_tool_call(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
     arguments = _validate_arguments(name, arguments)
     if name == "verify_references":
         text = str(arguments.get("text", ""))
-        offline = bool(arguments.get("offline", True))
+        offline = True if not _ALLOW_NETWORK else bool(arguments.get("offline", True))
         profile = arguments.get("profile")
         comp = check_compliance(text, "<mcp>", profile=profile)
         client = SefariaClient(offline=offline)
@@ -323,7 +338,9 @@ def handle_tool_call(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
             study = arguments["study"]
             _study_within_budget(study)
             findings = validate_osf_data(study, path="<mcp>", verify_hash=verify_hash)
-            return _osf_report(findings, dimensions_from_study(study))
+            claimed = study.get("evidence", {}).get("dimensions") if isinstance(study, dict) else None
+            attested = dimensions_from_study(study) if isinstance(claimed, dict) else None
+            return _osf_report(findings, attested)
         osf_path = resolve_osf_path(str(arguments["path"]))
         try:
             text = read_utf8_bounded(osf_path, MAX_OSF_BYTES)
@@ -332,7 +349,7 @@ def handle_tool_call(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         if max_container_depth(text) > OSF_MAX_DEPTH:
             raise InputError(f"OSF study exceeds the nesting limit of {OSF_MAX_DEPTH}.")
         report = validate_osf_file(osf_path, verify_hash=verify_hash)
-        return _osf_report(report.findings, report.dimensions)
+        return _osf_report(report.findings, report.attested_dimensions)
 
     if name == "lookup_sefaria_cached":
         ref = str(arguments.get("ref", "")).strip()
@@ -345,113 +362,176 @@ def handle_tool_call(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
     raise InputError(f"Unknown tool: {name}")
 
 
-def handle_jsonrpc_message(message: dict[str, Any]) -> dict[str, Any] | None:
+def _rpc(payload: dict[str, Any]) -> dict[str, Any]:
+    return payload
+
+
+def _invalid_request(msg_id: Any, message: str) -> dict[str, Any]:
+    return _rpc({"jsonrpc": "2.0", "id": msg_id, "error": {"code": -32600, "message": message}})
+
+
+def handle_jsonrpc_message(message: Any) -> dict[str, Any] | None:
     """Process one JSON-RPC 2.0 MCP message and return the response (or None for notifications)."""
+    if not isinstance(message, dict):
+        return _invalid_request(None, "Invalid Request: message must be a JSON object.")
     method = message.get("method")
     msg_id = message.get("id")
-    params = message.get("params") or {}
+    if "params" in message and message["params"] is not None and not isinstance(message["params"], dict):
+        return _invalid_request(msg_id, "Invalid Request: params must be an object.")
+    params = message.get("params")
+    if not isinstance(params, dict):
+        params = {}
 
     if method == "notifications/initialized" or msg_id is None:
         return None
 
+    if method == "ping":
+        return _rpc({"jsonrpc": "2.0", "id": msg_id, "result": {}})
+
     if method == "initialize":
-        return {
-            "jsonrpc": "2.0",
-            "id": msg_id,
-            "result": {
-                "protocolVersion": PROTOCOL_VERSION,
-                "capabilities": {"tools": {}},
-                "serverInfo": SERVER_INFO,
-            },
-        }
+        return _rpc(
+            {
+                "jsonrpc": "2.0",
+                "id": msg_id,
+                "result": {
+                    "protocolVersion": PROTOCOL_VERSION,
+                    "capabilities": {"tools": {}},
+                    "serverInfo": SERVER_INFO,
+                },
+            }
+        )
 
     if method == "tools/list":
-        return {
-            "jsonrpc": "2.0",
-            "id": msg_id,
-            "result": {"tools": TOOLS},
-        }
+        return _rpc({"jsonrpc": "2.0", "id": msg_id, "result": {"tools": TOOLS}})
 
     if method == "tools/call":
         tool_name = params.get("name", "")
-        arguments = params.get("arguments") or {}
+        if not isinstance(tool_name, str):
+            return _invalid_request(msg_id, "Invalid Request: tool name must be a string.")
+        if "arguments" in params and not isinstance(params.get("arguments"), dict):
+            return _invalid_request(msg_id, "Invalid Request: arguments must be an object.")
+        arguments = params.get("arguments")
+        if not isinstance(arguments, dict):
+            arguments = {}
         known = {tool["name"] for tool in TOOLS}
         if tool_name not in known:
-            return {
-                "jsonrpc": "2.0",
-                "id": msg_id,
-                "error": {"code": -32602, "message": f"Unknown tool: {tool_name}"},
-            }
+            return _rpc(
+                {
+                    "jsonrpc": "2.0",
+                    "id": msg_id,
+                    "error": {"code": -32602, "message": f"Unknown tool: {tool_name}"},
+                }
+            )
         try:
             data = handle_tool_call(tool_name, arguments)
-            return {
-                "jsonrpc": "2.0",
-                "id": msg_id,
-                "result": {
-                    "content": [{"type": "text", "text": json.dumps(data, indent=2, ensure_ascii=False)}],
-                    "structuredContent": data,
-                    "isError": False,
-                },
-            }
+            return _rpc(
+                {
+                    "jsonrpc": "2.0",
+                    "id": msg_id,
+                    "result": {
+                        "content": [{"type": "text", "text": json.dumps(data, indent=2, ensure_ascii=True)}],
+                        "structuredContent": data,
+                        "isError": False,
+                    },
+                }
+            )
         except InputError as exc:
-            return {
-                "jsonrpc": "2.0",
-                "id": msg_id,
-                "error": {"code": -32602, "message": str(exc)},
-            }
+            return _rpc({"jsonrpc": "2.0", "id": msg_id, "error": {"code": -32602, "message": str(exc)}})
         except Exception as exc:
-            return {
-                "jsonrpc": "2.0",
-                "id": msg_id,
-                "result": {
-                    "content": [{"type": "text", "text": str(exc)}],
-                    "isError": True,
-                },
-            }
+            return _rpc(
+                {
+                    "jsonrpc": "2.0",
+                    "id": msg_id,
+                    "result": {"content": [{"type": "text", "text": str(exc)}], "isError": True},
+                }
+            )
 
-    return {
-        "jsonrpc": "2.0",
-        "id": msg_id,
-        "error": {"code": -32601, "message": f"Method not found: {method}"},
-    }
+    return _rpc(
+        {"jsonrpc": "2.0", "id": msg_id, "error": {"code": -32601, "message": f"Method not found: {method}"}}
+    )
+
+
+def _dump_message(payload: dict[str, Any]) -> str:
+    try:
+        return json.dumps(payload, ensure_ascii=True)
+    except (ValueError, UnicodeError, RecursionError):
+        return json.dumps(
+            {
+                "jsonrpc": "2.0",
+                "id": None,
+                "error": {"code": -32603, "message": "Response could not be serialized."},
+            },
+            ensure_ascii=True,
+        )
+
+
+def _bounded_int(text: str) -> int:
+    digits = text[1:] if text.startswith("-") else text
+    if len(digits) > 20:
+        raise ValueError("integer is too large")
+    return int(text)
 
 
 def main() -> int:
     """Run the stdio MCP JSON-RPC loop."""
     configure_utf8_stdio()
-    for raw_line in sys.stdin:
-        line = raw_line.strip()
-        if not line:
-            continue
-        if len(line) > MAX_RPC_CHARS:
+    stream = sys.stdin.buffer
+    while True:
+        try:
+            blob = stream.readline(MAX_LINE_BYTES + 1)
+        except (OSError, ValueError):
+            break
+        if not blob:
+            break
+        if len(blob) > MAX_LINE_BYTES:
+            if not blob.endswith(b"\n"):
+                while True:
+                    extra = stream.readline(65536)
+                    if not extra or extra.endswith(b"\n"):
+                        break
             write_stdout(
-                json.dumps(
-                    {
-                        "jsonrpc": "2.0",
-                        "id": None,
-                        "error": {
-                            "code": -32600,
-                            "message": f"Request exceeds the {MAX_RPC_CHARS} character limit.",
-                        },
-                    },
-                    ensure_ascii=False,
+                _dump_message(
+                    _invalid_request(None, f"Request exceeds the {MAX_LINE_BYTES} byte limit.")
                 )
                 + "\n"
             )
             continue
         try:
-            msg = json.loads(line)
-        except json.JSONDecodeError as exc:
-            resp = {
-                "jsonrpc": "2.0",
-                "id": None,
-                "error": {"code": -32700, "message": f"Parse error: {exc}"},
-            }
-            write_stdout(json.dumps(resp, ensure_ascii=False) + "\n")
+            line = blob.decode("utf-8").strip()
+        except UnicodeError as exc:
+            write_stdout(
+                _dump_message({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": f"Parse error: {exc}"}})
+                + "\n"
+            )
             continue
-        response = handle_jsonrpc_message(msg)
+        if not line:
+            continue
+        if max_container_depth(line) > 64:
+            write_stdout(
+                _dump_message(
+                    {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error: JSON is too deep."}}
+                )
+                + "\n"
+            )
+            continue
+        try:
+            msg = json.loads(line, parse_int=_bounded_int)
+        except (json.JSONDecodeError, ValueError, RecursionError, UnicodeError) as exc:
+            write_stdout(
+                _dump_message({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": f"Parse error: {exc}"}})
+                + "\n"
+            )
+            continue
+        try:
+            response = handle_jsonrpc_message(msg)
+        except Exception:
+            response = {
+                "jsonrpc": "2.0",
+                "id": msg.get("id") if isinstance(msg, dict) else None,
+                "error": {"code": -32603, "message": "Internal error"},
+            }
         if response is not None:
-            write_stdout(json.dumps(response, ensure_ascii=False) + "\n")
+            write_stdout(_dump_message(response) + "\n")
     return 0
 
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -16,6 +17,7 @@ from scripture_verify.models import WARNING, AuditReport, default_dimensions
 from scripture_verify.osf import (
     OSF_MAX_BYTES,
     OSF_MAX_DEPTH,
+    _bounded_json_int,
     compute_content_hash,
     load_osf_schema,
     max_container_depth,
@@ -129,7 +131,12 @@ def build_parser() -> ScriptureArgumentParser:
     )
     network = argparse.ArgumentParser(add_help=False)
     network.add_argument("--offline", action="store_true", help="use cache and bundled snapshot only; do not call Sefaria")
-    network.add_argument("--cache", type=Path, default=None, help="cache file (default: .scripture-verify-cache.json)")
+    network.add_argument(
+        "--cache",
+        type=Path,
+        default=None,
+        help="cache file (default: $XDG_CACHE_HOME/scripture-verify/cache.json or ~/.cache/scripture-verify/cache.json)",
+    )
     network.add_argument("--no-cache", action="store_true", help="do not read or write the lookup cache")
     network.add_argument("--timeout", type=float, default=12.0, help="Sefaria request timeout in seconds")
     network.add_argument(
@@ -210,6 +217,11 @@ def build_parser() -> ScriptureArgumentParser:
         default=None,
         help="directory validate_osf_study may read (repeatable; default: the working directory)",
     )
+    mcp.add_argument(
+        "--allow-network",
+        action="store_true",
+        help="allow verify_references to call Sefaria when its offline argument is false",
+    )
 
     profiles_cmd = sub.add_parser("profiles", help="list dated publisher quotation profiles")
     profiles_cmd.add_argument("--format", choices=("text", "json"), default="text")
@@ -227,10 +239,22 @@ def _normalize_argv(argv: list[str]) -> list[str]:
     return ["sefaria", "lookup", *rest]
 
 
+def default_cache_path() -> Path:
+    """User cache file, never a file in the working directory."""
+
+    base = os.environ.get("XDG_CACHE_HOME")
+    root = Path(base).expanduser() if base else Path.home() / ".cache"
+    return root / "scripture-verify" / "cache.json"
+
+
 def _cache_for(args: argparse.Namespace) -> ResultCache | None:
     if getattr(args, "no_cache", False):
         return ResultCache(None, enabled=False)
-    path = args.cache or (Path.cwd() / ".scripture-verify-cache.json")
+    explicit = getattr(args, "cache", None) is not None
+    # A repo-local or user cache must not override the offline snapshot unless requested.
+    if getattr(args, "offline", False) and not explicit:
+        return ResultCache(None, enabled=False)
+    path = args.cache if explicit else default_cache_path()
     return ResultCache(path, enabled=True)
 
 
@@ -458,13 +482,23 @@ def _combine(reports: list[AuditReport]) -> AuditReport:
         files.extend(report.files)
         findings.extend(report.findings)
         paths = report.files or [""]
+        attested = dict(report.attested_dimensions) if report.attested_dimensions else None
         for path in paths:
-            file_dimensions.append({"path": path, "dimensions": dict(report.dimensions)})
+            entry = {"path": path, "dimensions": dict(report.dimensions)}
+            if attested is not None:
+                entry["attested_dimensions"] = attested
+            file_dimensions.append(entry)
+    attested_sources = [
+        AuditReport(files=report.files or [""], dimensions=dict(report.attested_dimensions))
+        for report in reports
+        if report.attested_dimensions
+    ]
     return AuditReport(
         files=files,
         findings=findings,
         dimensions=reduce_dimensions(reports),
         file_dimensions=file_dimensions,
+        attested_dimensions=reduce_dimensions(attested_sources) if attested_sources else None,
     )
 
 
@@ -502,10 +536,16 @@ def _cmd_osf_hash(args: argparse.Namespace) -> int:
         print(f"OSF document exceeds the nesting limit of {OSF_MAX_DEPTH}.", file=sys.stderr)
         return EXIT_USAGE
     try:
-        data = json.loads(text)
+        data = json.loads(text, parse_int=_bounded_json_int)
+    except RecursionError as exc:
+        print(f"SV605: OSF JSON is too deep to validate: {exc}", file=sys.stderr)
+        return EXIT_ERRORS
     except json.JSONDecodeError as exc:
         print(f"Could not parse OSF JSON file {args.path}: {exc}", file=sys.stderr)
         return EXIT_USAGE
+    except ValueError as exc:
+        print(f"SV605: {exc}", file=sys.stderr)
+        return EXIT_ERRORS
     if not isinstance(data, dict):
         print("OSF document root must be a JSON object.", file=sys.stderr)
         return EXIT_USAGE
@@ -614,7 +654,10 @@ def _cmd_mcp(args: argparse.Namespace) -> int:
     from scripture_verify.mcp_server import main as mcp_main
     from scripture_verify.mcp_server import set_allow_dirs
 
+    from scripture_verify.mcp_server import set_allow_network
+
     set_allow_dirs(list(args.allow_dir) if args.allow_dir else [Path.cwd()])
+    set_allow_network(bool(args.allow_network))
     return mcp_main()
 
 

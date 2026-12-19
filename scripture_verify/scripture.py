@@ -472,6 +472,23 @@ def _orphan_book_number(text: str, match: re.Match[str]) -> bool:
     return numbered.name != current.name
 
 
+def _display_raw(fragment: str) -> str:
+    """Citation text safe to embed in a report.
+
+    The slice comes from the masked manuscript. Newlines, backticks, and C0/C1
+    controls collapse to spaces so a fenced sample cannot inject a command.
+    """
+
+    chars: list[str] = []
+    for char in fragment:
+        code = ord(char)
+        if char in "`\n\r\t" or code < 0x20 or 0x7F <= code <= 0x9F:
+            chars.append(" ")
+        else:
+            chars.append(char)
+    return re.sub(r" {2,}", " ", "".join(chars)).strip()
+
+
 def _reference_from_match(
     text: str,
     match: re.Match[str],
@@ -501,7 +518,7 @@ def _reference_from_match(
         VerseSpan(start_chapter, start_verse, end_chapter, end_verse)
         for start_chapter, start_verse, end_chapter, end_verse in spans_raw
     )
-    raw = raw_source[match.start() : end].strip()
+    raw = _display_raw(text[match.start() : end])
     line, column = prepare_text(raw_source).line_column(match.start())
     return ScriptureRef(
         raw=raw,

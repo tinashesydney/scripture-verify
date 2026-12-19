@@ -152,8 +152,18 @@ def exceeds_depth(node: object, limit: int = OSF_MAX_DEPTH, depth: int = 1) -> b
     return False
 
 
+def _bounded_json_int(text: str) -> int:
+    digits = text[1:] if text.startswith("-") else text
+    if len(digits) > 20:
+        raise ValueError("integer exceeds the portable JSON range")
+    return int(text)
+
+
 def dimensions_from_study(data: object) -> dict[str, str]:
-    """Copy declared evidence dimensions, leaving missing keys at ``not_checked``."""
+    """Copy declared evidence dimensions, leaving missing keys at ``not_checked``.
+
+    These values are file claims. They are not the verifier's own dimensions.
+    """
 
     dims = default_dimensions()
     if isinstance(data, dict) and isinstance(data.get("evidence"), dict):
@@ -403,8 +413,21 @@ def _osf_read_error(path: Path, *, code: str, message: str) -> AuditReport:
     )
 
 
+def _attested_dimensions(data: object) -> dict[str, str] | None:
+    if not isinstance(data, dict) or not isinstance(data.get("evidence"), dict):
+        return None
+    claimed = data["evidence"].get("dimensions")
+    if not isinstance(claimed, dict):
+        return None
+    return dimensions_from_study(data)
+
+
 def validate_osf_file(path: Path, *, verify_hash: bool = False) -> AuditReport:
-    """Read and validate an OSF v1 JSON file, returning an AuditReport."""
+    """Read and validate an OSF v1 JSON file, returning an AuditReport.
+
+    ``dimensions`` records only what this verifier checked. File-supplied
+    ``evidence.dimensions`` are returned separately as ``attested_dimensions``.
+    """
     try:
         text = read_utf8_bounded(path, OSF_MAX_BYTES)
     except UnicodeError as exc:
@@ -416,14 +439,27 @@ def validate_osf_file(path: Path, *, verify_hash: bool = False) -> AuditReport:
     if max_container_depth(text) > OSF_MAX_DEPTH:
         return _osf_read_error(
             path,
-            code="SV601",
+            code="SV605",
             message=f"OSF document exceeds the nesting limit of {OSF_MAX_DEPTH}.",
         )
     try:
-        raw = json.loads(text)
+        raw = json.loads(text, parse_int=_bounded_json_int)
+    except RecursionError as exc:
+        return _osf_read_error(path, code="SV605", message=f"OSF JSON is too deep to validate: {exc}")
     except json.JSONDecodeError as exc:
         return _osf_read_error(path, code="SV601", message=f"Could not parse OSF JSON file {path}: {exc}")
+    except ValueError as exc:
+        return _osf_read_error(path, code="SV605", message=f"Non-portable JSON value: {exc}")
 
-    findings = validate_osf_data(raw, path=str(path), verify_hash=verify_hash)
-    dims = dimensions_from_study(raw)
-    return AuditReport(files=[str(path)], findings=findings, dimensions=dims)
+    try:
+        findings = validate_osf_data(raw, path=str(path), verify_hash=verify_hash)
+    except RecursionError as exc:
+        return _osf_read_error(path, code="SV605", message=f"OSF JSON is too deep to validate: {exc}")
+    except ValueError as exc:
+        return _osf_read_error(path, code="SV605", message=f"Non-portable JSON value: {exc}")
+    return AuditReport(
+        files=[str(path)],
+        findings=findings,
+        dimensions=default_dimensions(),
+        attested_dimensions=_attested_dimensions(raw),
+    )

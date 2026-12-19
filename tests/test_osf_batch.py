@@ -7,7 +7,7 @@ import re
 from itertools import permutations
 from pathlib import Path
 
-from scripture_verify.cli import EXIT_OK, EXIT_UNAVAILABLE, EXIT_USAGE, EXIT_WARNINGS, main
+from scripture_verify.cli import EXIT_OK, EXIT_USAGE, EXIT_WARNINGS, main
 from scripture_verify.osf import compute_content_hash
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -46,6 +46,13 @@ _AGGREGATE = {
     "lexical_occurrence": "warn",
     "permissions_status": "warn",
     "source_availability": "unavailable",
+}
+_VERIFIED = {
+    "reference_exists": "not_checked",
+    "quotation_match": "not_checked",
+    "lexical_occurrence": "not_checked",
+    "permissions_status": "not_checked",
+    "source_availability": "not_checked",
 }
 
 
@@ -110,15 +117,17 @@ def test_batch_dimensions_and_exit_codes_ignore_order(tmp_path: Path, capsys):
             aggregates.append(_dimensions_from(fmt, rendered))
             if fmt == "json":
                 payload = json.loads(rendered)
+                assert payload["attested_dimensions"] == _AGGREGATE
                 per_file.append(
                     {
-                        item["path"]: item["dimensions"]
+                        item["path"]: item["attested_dimensions"]
                         for item in payload["file_dimensions"]
                     }
                 )
                 assert [item["path"] for item in payload["file_dimensions"]] == [str(path) for path in order]
-        assert set(exits) == {EXIT_UNAVAILABLE}
-        assert all(item == _AGGREGATE for item in aggregates)
+                assert all(item["dimensions"] == _VERIFIED for item in payload["file_dimensions"])
+        assert set(exits) == {EXIT_OK}
+        assert all(item == _VERIFIED for item in aggregates)
         if fmt == "json":
             assert all(item == per_file[0] for item in per_file)
             own = per_file[0]
@@ -145,8 +154,10 @@ def test_fail_on_and_error_precedence_are_order_independent(tmp_path: Path, caps
             ]
         )
         assert never == EXIT_OK
-        assert json.loads(capsys.readouterr().out)["dimensions"]["source_availability"] == "unavailable"
-        # --strict still reports source unavailability after --fail-on error, in either order.
+        payload = json.loads(capsys.readouterr().out)
+        assert payload["dimensions"]["source_availability"] == "not_checked"
+        assert payload["attested_dimensions"]["source_availability"] == "unavailable"
+        # A file-claimed unavailable source is not the verifier's dimension, so it does not exit 4.
         strict_error = main(
             [
                 "osf",
@@ -160,7 +171,7 @@ def test_fail_on_and_error_precedence_are_order_independent(tmp_path: Path, caps
                 "json",
             ]
         )
-        assert strict_error == EXIT_UNAVAILABLE
+        assert strict_error == EXIT_OK
         capsys.readouterr()
     # --fail-on error without --strict does not treat source unavailability as a failure.
     assert main(

@@ -12,6 +12,8 @@ _STATUSES = frozenset({"verified", "not_found"})
 _OPTIONAL_STRINGS = ("canonical", "url", "snippet", "language")
 _FIELDS = frozenset({"query", "status", "canonical", "url", "snippet", "message", "language", "cached"})
 _MAX_FIELD = 2_000
+_SEFARIA_URL = "https://www.sefaria.org/"
+_CONTROLS = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 
 
 def cache_key(text: str) -> str:
@@ -19,33 +21,50 @@ def cache_key(text: str) -> str:
     return re.sub(r"\s+", " ", folded).strip()
 
 
-def _valid_cache_entry(value: object) -> bool:
-    """Accept only definitive verified or not_found records with short strings."""
+def _strip_controls(text: str) -> str:
+    return _CONTROLS.sub("", text)
+
+
+def sanitize_lookup_record(value: object) -> dict | None:
+    """Keep a definitive lookup record, or ``None`` when it is not safe to trust.
+
+    A ``url``, when present, must point at ``https://www.sefaria.org/``. C0 and
+    C1 controls are removed from ``snippet`` and ``message`` so a cache or
+    lockfile cannot inject terminal escapes.
+    """
 
     if not isinstance(value, dict):
-        return False
+        return None
     if set(value) - _FIELDS:
-        return False
+        return None
     status = value.get("status")
     if status not in _STATUSES:
-        return False
+        return None
     query = value.get("query")
     if not isinstance(query, str) or not query.strip() or len(query) > 500:
-        return False
+        return None
     message = value.get("message", "")
     if not isinstance(message, str) or len(message) > _MAX_FIELD:
-        return False
+        return None
     for key in _OPTIONAL_STRINGS:
         item = value.get(key)
         if item is None:
             continue
         if not isinstance(item, str) or len(item) > _MAX_FIELD:
-            return False
+            return None
+    url = value.get("url")
+    if url is not None and not (isinstance(url, str) and url.startswith(_SEFARIA_URL)):
+        return None
     if status == "verified":
         canonical = value.get("canonical")
         if not isinstance(canonical, str) or not canonical.strip():
-            return False
-    return True
+            return None
+    cleaned = dict(value)
+    for key in ("snippet", "message"):
+        item = cleaned.get(key)
+        if isinstance(item, str):
+            cleaned[key] = _strip_controls(item)
+    return cleaned
 
 
 class ResultCache:
@@ -67,24 +86,27 @@ class ResultCache:
                 for key, value in entries.items():
                     if not isinstance(key, str) or not key or len(key) > 500:
                         continue
-                    if _valid_cache_entry(value):
-                        kept[key] = value
+                    cleaned = sanitize_lookup_record(value)
+                    if cleaned is not None:
+                        kept[key] = cleaned
                 self.entries = kept
 
     def get(self, key: str) -> dict | None:
         if not self.enabled:
             return None
         value = self.entries.get(key)
-        if value is None or not _valid_cache_entry(value):
+        cleaned = sanitize_lookup_record(value) if value is not None else None
+        if cleaned is None:
             return None
-        return value
+        return cleaned
 
     def put(self, key: str, value: dict) -> None:
         if not self.enabled:
             return
-        if not _valid_cache_entry(value):
+        cleaned = sanitize_lookup_record(value)
+        if cleaned is None:
             return
-        self.entries[key] = value
+        self.entries[key] = cleaned
         self._dirty = True
 
     def save(self) -> None:

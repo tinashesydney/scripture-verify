@@ -61,8 +61,11 @@ def test_inline_and_file_osf_reports_match(tmp_path: Path):
     path.write_text(json.dumps(MINIMAL), encoding="utf-8")
     inline = handle_tool_call("validate_osf_study", {"study": MINIMAL, "verify_hash": True})
     filed = handle_tool_call("validate_osf_study", {"path": str(path), "verify_hash": True})
-    assert set(inline) == set(filed) == {"valid", "error_count", "dimensions", "findings"}
+    assert set(inline) == set(filed) == {"valid", "error_count", "dimensions", "attested_dimensions", "findings"}
     assert inline["dimensions"] == filed["dimensions"]
+    assert set(inline["dimensions"].values()) == {"not_checked"}
+    assert inline["attested_dimensions"] == filed["attested_dimensions"]
+    assert inline["attested_dimensions"]["source_availability"] == "offline_snapshot"
     assert inline["valid"] is True and filed["valid"] is True
     assert inline["error_count"] == filed["error_count"] == 0
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import stat
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -15,7 +16,6 @@ from scripture_verify.diagnostics import (
     REFERENCE_ERROR_CODES,
 )
 from scripture_verify.models import WARNING, AuditReport, Finding, default_dimensions
-from scripture_verify.textutil import read_utf8_bounded
 from scripture_verify.sefaria import SefariaClient, check_sefaria, load_sefaria_lock
 from scripture_verify.strongs import check_strongs, load_lexicon
 from scripture_verify.suppress import apply_suppressions
@@ -59,25 +59,68 @@ class AuditOptions:
     lock: Path | None = None
 
 
-def iter_inputs(path: Path) -> list[Path]:
-    """Return the files an audit should read."""
+def _mode(path: Path) -> int | None:
+    try:
+        return os.lstat(path).st_mode
+    except OSError:
+        return None
 
-    if path.is_file():
+
+def iter_inputs(path: Path) -> list[Path]:
+    """Return regular files an audit should read.
+
+    Symlinks and special files are not followed. An explicit path that is not
+    a real directory or a regular file raises ``ValueError`` (CLI exit 3).
+    """
+
+    mode = _mode(path)
+    if mode is None:
+        return []
+    if stat.S_ISLNK(mode) or not (stat.S_ISREG(mode) or stat.S_ISDIR(mode)):
+        raise ValueError(f"{path} is not a regular file or directory.")
+    if stat.S_ISREG(mode):
         return [path]
     found: list[Path] = []
-    for directory, dirnames, filenames in os.walk(path):
-        dirnames[:] = sorted(name for name in dirnames if name not in SKIP_DIRS and not name.startswith("."))
+    for directory, dirnames, filenames in os.walk(path, followlinks=False):
+        kept: list[str] = []
+        for name in sorted(dirnames):
+            if name in SKIP_DIRS or name.startswith("."):
+                continue
+            child_mode = _mode(Path(directory) / name)
+            if child_mode is not None and stat.S_ISDIR(child_mode) and not stat.S_ISLNK(child_mode):
+                kept.append(name)
+        dirnames[:] = kept
         for name in sorted(filenames):
             if name.startswith("."):
                 continue
             candidate = Path(directory) / name
-            if candidate.suffix.lower() in TEXT_SUFFIXES:
+            if candidate.suffix.lower() not in TEXT_SUFFIXES:
+                continue
+            child_mode = _mode(candidate)
+            if child_mode is not None and stat.S_ISREG(child_mode):
                 found.append(candidate)
     return found
 
 
 def _read(path: Path) -> str:
-    return read_utf8_bounded(path, MAX_BYTES)
+    """Read a regular file without following a symlink swapped in after the walk."""
+
+    flags = os.O_RDONLY
+    flags |= getattr(os, "O_NOFOLLOW", 0)
+    descriptor = os.open(path, flags)
+    try:
+        info = os.fstat(descriptor)
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError(f"{path} is not a regular file.")
+        with os.fdopen(descriptor, "rb") as handle:
+            descriptor = -1
+            blob = handle.read(MAX_BYTES + 1)
+    finally:
+        if descriptor >= 0:
+            os.close(descriptor)
+    if len(blob) > MAX_BYTES:
+        raise ValueError(f"{path} exceeds the {MAX_BYTES} byte limit.")
+    return blob.decode("utf-8")
 
 
 def _compute_dimensions(report: AuditReport, options: AuditOptions) -> dict[str, str]:

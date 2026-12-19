@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import hashlib
+import html
 import json
 import re
 from pathlib import Path
 from urllib.parse import quote
 
 from rich.console import Console
+from rich.markup import escape as escape_markup
 from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
@@ -29,6 +31,18 @@ _SARIF_LEVEL = {
     WARNING: "warning",
     INFO: "note",
 }
+
+
+def _utf8_safe(text: str) -> str:
+    """Drop lone surrogates so a report can be encoded as UTF-8."""
+
+    return str(text).encode("utf-8", errors="backslashreplace").decode("utf-8")
+
+
+def _markdown_cell(text: str) -> str:
+    safe = _utf8_safe(text).replace("\r", " ").replace("\n", " ")
+    escaped = html.escape(safe, quote=True).replace("|", "\\|").replace("`", "&#96;")
+    return escaped
 
 
 def render_json(report: AuditReport) -> str:
@@ -109,7 +123,7 @@ def render_sarif(report: AuditReport, *, verbose: bool = False) -> str:
         result: dict = {
             "ruleId": rule_id,
             "level": _SARIF_LEVEL.get(finding.severity, "note"),
-            "message": {"text": finding.message},
+            "message": {"text": _utf8_safe(finding.message)},
             "partialFingerprints": {"scriptureVerify/v1": fingerprint},
         }
         if finding.path:
@@ -151,6 +165,11 @@ def render_sarif(report: AuditReport, *, verbose: bool = False) -> str:
                 "results": results,
                 "properties": {
                     "dimensions": dict(report.dimensions),
+                    **(
+                        {"attested_dimensions": dict(report.attested_dimensions)}
+                        if report.attested_dimensions
+                        else {}
+                    ),
                 },
             }
         ],
@@ -190,7 +209,7 @@ def render_markdown(report: AuditReport, *, verbose: bool = False) -> str:
         profile_txt = f" ({item.profile['id']})" if item.profile else ""
         lines.extend(
             [
-                f"## Compliance: `{item.path}`{profile_txt}",
+                f"## Compliance: `{_markdown_cell(str(item.path))}`{_markdown_cell(profile_txt)}",
                 "",
                 f"- Citations: {item.citation_count}",
                 f"- Verse occurrences: {item.verse_occurrences} ({item.unique_verses} unique)",
@@ -219,10 +238,11 @@ def render_markdown(report: AuditReport, *, verbose: bool = False) -> str:
             ]
         )
         for finding in rows:
-            detail = finding.message.replace("|", "\\|")
-            location = finding.location.replace("|", "\\|")
+            detail = _markdown_cell(finding.message)
+            location = _markdown_cell(finding.location)
             lines.append(
-                f"| {finding.code or '-'} | {finding.severity} | {finding.verifier} | {location} | {detail} |"
+                f"| {_markdown_cell(finding.code or '-')} | {_markdown_cell(finding.severity)} | "
+                f"{_markdown_cell(finding.verifier)} | {location} | {detail} |"
             )
         lines.append("")
     else:
@@ -252,8 +272,14 @@ def render_text(report: AuditReport, *, verbose: bool = False, console: Console 
         ]
         if item.profile:
             parts.insert(0, f"Profile: {item.profile['id']} ({item.profile['publisher']}, effective {item.profile['effective_date']})")
-        body = "\n".join(parts)
-        console.print(Panel(body, title=f"Compliance · {item.path}", subtitle=state))
+        body = "\n".join(_utf8_safe(part) for part in parts)
+        console.print(
+            Panel(
+                Text(escape_markup(body)),
+                title=escape_markup(_utf8_safe(f"Compliance · {item.path}")),
+                subtitle=state,
+            )
+        )
     rows = [
         finding
         for finding in report.findings
@@ -269,11 +295,11 @@ def render_text(report: AuditReport, *, verbose: bool = False, console: Console 
         for finding in rows:
             style = _SEVERITY_STYLE.get(finding.severity, "")
             table.add_row(
-                finding.code or "-",
-                Text(finding.severity, style=style),
-                finding.verifier,
-                finding.location,
-                finding.message,
+                escape_markup(_utf8_safe(finding.code or "-")),
+                Text(escape_markup(_utf8_safe(finding.severity)), style=style),
+                escape_markup(_utf8_safe(finding.verifier)),
+                escape_markup(_utf8_safe(finding.location)),
+                Text(escape_markup(_utf8_safe(finding.message))),
             )
         console.print(table)
     else:
@@ -315,6 +341,7 @@ def emit_report(
         text = render_markdown(report, verbose=verbose)
     else:
         text = render_markdown(report, verbose=verbose)
+    text = _utf8_safe(text)
     if output is not None:
         output.write_text(text, encoding="utf-8")
         return
