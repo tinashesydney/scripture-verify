@@ -1,0 +1,27 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.tinashesydney/scripture-verify",
+  "description": "Read-only MCP server for deterministic Scripture citation linting, dated publisher quotation compliance, OSF v1 study validation, and cached Sefaria lookups.",
+  "repository": {
+    "url": "https://github.com/tinashesydney/scripture-verify",
+    "source": "github"
+  },
+  "version": "2.0.0",
+  "packages": [
+    {
+      "registryType": "pypi",
+      "identifier": "scripture-verify",
+      "version": "2.0.0",
+      "transport": {
+        "type": "stdio"
+      },
+      "runtimeHint": "uvx",
+      "packageArguments": [
+        {
+          "type": "positional",
+          "value": "scripture-verify-mcp"
+        }
+      ]
+    }
+  ]
+}

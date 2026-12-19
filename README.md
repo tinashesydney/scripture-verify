@@ -1,5 +1,57 @@
 # scripture-verify
 
-Open-source Scripture citation, rabbinic reference, and publisher rights linter (MIT).
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](pyproject.toml)
+[![OSF v1](https://img.shields.io/badge/schema-OSF%20v1-1b5e4a.svg)](osf/v1/schema.json)
+[![MCP Ready](https://img.shields.io/badge/MCP-stdio%20read--only-5b2c6f.svg)](server.json)
 
+**Deterministic linter for Scripture citations, dated publisher quotation profiles, rabbinic references, Strong's numbers, and Open Study Format (OSF v1) studies.** Think *Ruff or Vale for biblical citations*.
 
+## Ecosystem (3-Repo Suite)
+
+| Repository | Role |
+| --- | --- |
+| **[scripture-verify](https://github.com/tinashesydney/scripture-verify)** (this repo) | Core verification engine, **OSF v1 JSON Schema** home, SARIF 2.1.0 linter, GitHub Action, and read-only MCP server |
+| **[open-bible-magazine-builder](https://github.com/tinashesydney/open-bible-magazine-builder)** | Compiles Markdown study books to magazine-style A4 PDFs, checks compliance via `scripture-verify`, and exports OSF v1 JSON |
+| **[covenant-explorer](https://github.com/tinashesydney/covenant-explorer)** | Interactive web workspace that loads any OSF v1 JSON study (built-in, `?study=<https-url>`, or drag-and-drop) |
+
+## What's New in v2.0
+
+- **Open Study Format (`osf/v1/schema.json`):** JSON Schema 2020-12 spec + SHA-256 `content_hash` validator (`scripture-verify osf validate`).
+- **Dated Publisher Quotation Profiles:** `lockman-nasb`, `crossway-esv-2025`, `biblica-niv`, and `tyndale-nlt` with exact `>` vs `>=` boundary enforcement and AI/LLM license advisories (`SV504`).
+- **Stable Diagnostic Codes (`SV101`–`SV701`) & Separate Status Dimensions:** Never returns an ambiguous `verified: true`; reports `reference_exists`, `quotation_match`, `lexical_occurrence`, `permissions_status`, and `source_availability` separately.
+- **SARIF 2.1.0 Output (`--format sarif`):** Native GitHub Code Scanning / PR annotations via `action.yml`.
+- **Offline-First CI & Hebrew/MT Versification Offsets:** Bundled dated Sefaria snapshot (`--offline`) and Masoretic vs English versification mapping (Psalms superscriptions, Joel, Malachi) so valid MT citations never false-fail.
+- **Read-Only MCP Server (`scripture-verify-mcp`):** Exposes `verify_references`, `check_publisher_compliance`, `validate_osf_study`, and `lookup_sefaria_cached` with an MCP Registry `server.json`.
+
+## Quickstart
+
+```bash
+pip install scripture-verify
+
+# Full offline audit with dated publisher profile and SARIF output
+scripture-verify audit study.md --offline --profile crossway-esv-2025 --strict --format sarif
+
+# List built-in dated publisher quotation profiles
+scripture-verify profiles
+
+# Validate an Open Study Format (OSF v1) JSON study and its SHA-256 content_hash
+scripture-verify osf validate study.osf.json --verify-hash
+
+# Run the read-only stdio MCP server
+scripture-verify-mcp
+```
+
+## Stable Exit Codes
+
+| Code | Meaning |
+| --- | --- |
+| `0` | Pass |
+| `1` | Verification errors found (in `--strict`) |
+| `2` | Warnings found in `--strict` (no errors) |
+| `3` | Usage error, missing path, invalid flag, or OSF schema error |
+| `4` | External source unavailable (offline cache miss or network failure) |
+
+## License
+
+MIT License — see [LICENSE](LICENSE) and [DATA-LICENSE.md](DATA-LICENSE.md).

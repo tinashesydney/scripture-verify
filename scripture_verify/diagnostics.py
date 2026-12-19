@@ -1,0 +1,148 @@
+"""Stable diagnostic code catalog (SV101-SV701) and SARIF rule metadata."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class DiagnosticRule:
+    code: str
+    name: str
+    short_description: str
+    default_level: str  # "error" | "warning" | "note"
+    category: str
+
+
+DIAGNOSTICS: dict[str, DiagnosticRule] = {
+    "SV101": DiagnosticRule(
+        code="SV101",
+        name="ScriptureOutOfBounds",
+        short_description="Scripture chapter or verse is outside canonical bounds.",
+        default_level="error",
+        category="reference_exists",
+    ),
+    "SV102": DiagnosticRule(
+        code="SV102",
+        name="MalformedVerseRange",
+        short_description="Scripture verse range is reversed or malformed.",
+        default_level="error",
+        category="reference_exists",
+    ),
+    "SV103": DiagnosticRule(
+        code="SV103",
+        name="OpenEndedOrAmbiguousReference",
+        short_description="Scripture reference is open-ended (f/ff) or chapter-only.",
+        default_level="warning",
+        category="reference_exists",
+    ),
+    "SV104": DiagnosticRule(
+        code="SV104",
+        name="VersificationOffset",
+        short_description="Citation matches Hebrew/MT versification rather than English numbering.",
+        default_level="note",
+        category="reference_exists",
+    ),
+    "SV201": DiagnosticRule(
+        code="SV201",
+        name="QuotationMismatch",
+        short_description="Quoted scripture text does not match the referenced edition.",
+        default_level="error",
+        category="quotation_match",
+    ),
+    "SV301": DiagnosticRule(
+        code="SV301",
+        name="StrongsOutOfRange",
+        short_description="Strong's number is outside canonical Hebrew (H1-H8674) or Greek (G1-G5624) bounds.",
+        default_level="error",
+        category="lexical_occurrence",
+    ),
+    "SV302": DiagnosticRule(
+        code="SV302",
+        name="StrongsGlossMismatch",
+        short_description="Gloss beside Strong's number does not match the bundled lexicon entry.",
+        default_level="warning",
+        category="lexical_occurrence",
+    ),
+    "SV303": DiagnosticRule(
+        code="SV303",
+        name="StrongsNotInLexicon",
+        short_description="Strong's number is in range but absent from the bundled lexicon subset.",
+        default_level="note",
+        category="lexical_occurrence",
+    ),
+    "SV401": DiagnosticRule(
+        code="SV401",
+        name="RabbinicCitationNotFound",
+        short_description="Rabbinic or Sefaria citation is invalid or out of tractate bounds.",
+        default_level="error",
+        category="reference_exists",
+    ),
+    "SV402": DiagnosticRule(
+        code="SV402",
+        name="RabbinicCitationVerified",
+        short_description="Rabbinic citation verified against Sefaria or bundled offline snapshot.",
+        default_level="note",
+        category="reference_exists",
+    ),
+    "SV403": DiagnosticRule(
+        code="SV403",
+        name="SefariaSourceUnavailable",
+        short_description="Sefaria source unavailable (offline cache miss or network error); reference was not invalidated.",
+        default_level="warning",
+        category="source_availability",
+    ),
+    "SV501": DiagnosticRule(
+        code="SV501",
+        name="PublisherVerseQuotaExceeded",
+        short_description="Quoted verse count exceeds the selected publisher profile ceiling.",
+        default_level="error",
+        category="permissions_status",
+    ),
+    "SV502": DiagnosticRule(
+        code="SV502",
+        name="PublisherPercentQuotaExceeded",
+        short_description="Quoted scripture word share exceeds the selected publisher profile ceiling.",
+        default_level="error",
+        category="permissions_status",
+    ),
+    "SV503": DiagnosticRule(
+        code="SV503",
+        name="MissingCopyrightNotice",
+        short_description="No publisher copyright or permission notice was detected.",
+        default_level="error",
+        category="permissions_status",
+    ),
+    "SV504": DiagnosticRule(
+        code="SV504",
+        name="PublisherAiLicenseAdvisory",
+        short_description="Selected publisher profile restricts AI/LLM usage and requires express licensing.",
+        default_level="warning",
+        category="permissions_status",
+    ),
+    "SV601": DiagnosticRule(
+        code="SV601",
+        name="OsfSchemaViolation",
+        short_description="Open Study Format (OSF v1) document failed JSON Schema validation.",
+        default_level="error",
+        category="schema",
+    ),
+    "SV602": DiagnosticRule(
+        code="SV602",
+        name="OsfContentHashMismatch",
+        short_description="Open Study Format (OSF v1) content_hash does not match canonical study content.",
+        default_level="error",
+        category="schema",
+    ),
+    "SV701": DiagnosticRule(
+        code="SV701",
+        name="InputAuditNotice",
+        short_description="Input file could not be read, exceeded size limits, or directory contained no auditable files.",
+        default_level="warning",
+        category="audit",
+    ),
+}
+
+
+def get_rule(code: str) -> DiagnosticRule | None:
+    return DIAGNOSTICS.get(code)

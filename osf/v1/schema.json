@@ -1,0 +1,606 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/tinashesydney/scripture-verify/blob/main/osf/v1/schema.json",
+  "title": "Open Study Format (OSF v1)",
+  "description": "Shared, versioned JSON schema for biblical studies verified by scripture-verify, exported by open-bible-magazine-builder, and explored in covenant-explorer.",
+  "type": "object",
+  "required": [
+    "osf_version",
+    "id",
+    "title",
+    "sources",
+    "evidence",
+    "rights",
+    "passages",
+    "word_studies",
+    "rabbinic_notes",
+    "content_hash"
+  ],
+  "properties": {
+    "osf_version": {
+      "type": "string",
+      "const": "1.0"
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]*$"
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1
+    },
+    "subtitle": {
+      "type": "string"
+    },
+    "series": {
+      "type": "string"
+    },
+    "study_number": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "edition": {
+      "type": "string"
+    },
+    "language": {
+      "type": "string",
+      "minLength": 2
+    },
+    "summary": {
+      "type": "string"
+    },
+    "sources": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "label",
+          "type"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "label": {
+            "type": "string",
+            "minLength": 1
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "scripture",
+              "lexicon",
+              "rabbinic",
+              "parallel",
+              "geography",
+              "commentary",
+              "other"
+            ]
+          },
+          "edition": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "license": {
+            "type": "string"
+          },
+          "accessed_at": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "evidence": {
+      "type": "object",
+      "required": [
+        "verifier",
+        "verifier_version",
+        "dimensions"
+      ],
+      "properties": {
+        "verifier": {
+          "type": "string",
+          "minLength": 1
+        },
+        "verifier_version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "verified_at": {
+          "type": "string"
+        },
+        "dimensions": {
+          "type": "object",
+          "required": [
+            "reference_exists",
+            "quotation_match",
+            "lexical_occurrence",
+            "permissions_status",
+            "source_availability"
+          ],
+          "properties": {
+            "reference_exists": {
+              "type": "string",
+              "enum": [
+                "pass",
+                "fail",
+                "warn",
+                "not_checked"
+              ]
+            },
+            "quotation_match": {
+              "type": "string",
+              "enum": [
+                "pass",
+                "fail",
+                "warn",
+                "not_checked"
+              ]
+            },
+            "lexical_occurrence": {
+              "type": "string",
+              "enum": [
+                "pass",
+                "fail",
+                "warn",
+                "not_checked"
+              ]
+            },
+            "permissions_status": {
+              "type": "string",
+              "enum": [
+                "pass",
+                "fail",
+                "warn",
+                "not_checked"
+              ]
+            },
+            "source_availability": {
+              "type": "string",
+              "enum": [
+                "available",
+                "unavailable",
+                "offline_snapshot",
+                "not_checked"
+              ]
+            }
+          }
+        },
+        "findings_summary": {
+          "type": "object",
+          "properties": {
+            "errors": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "warnings": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "notes": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        }
+      }
+    },
+    "rights": {
+      "type": "object",
+      "required": [
+        "scripture_translation",
+        "copyright_notice"
+      ],
+      "properties": {
+        "scripture_translation": {
+          "type": "string",
+          "minLength": 1
+        },
+        "publisher_profile": {
+          "type": "string"
+        },
+        "copyright_notice": {
+          "type": "string",
+          "minLength": 1
+        },
+        "license": {
+          "type": "string"
+        },
+        "provenance": {
+          "type": "string"
+        },
+        "ai_use_notes": {
+          "type": "string"
+        }
+      }
+    },
+    "topics": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "number",
+          "title"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "number": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1
+          },
+          "summary": {
+            "type": "string"
+          },
+          "themes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "passages": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "reference",
+          "book",
+          "text"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "topic_id": {
+            "type": "string"
+          },
+          "reference": {
+            "type": "string",
+            "minLength": 1
+          },
+          "book": {
+            "type": "string",
+            "minLength": 1
+          },
+          "translation": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "lead": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1
+          },
+          "themes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "location_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "word_bridge_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "rabbinic_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "parallel_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "word_studies": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "relationship_type",
+          "steps"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1
+          },
+          "summary": {
+            "type": "string"
+          },
+          "relationship_type": {
+            "type": "string",
+            "enum": [
+              "lexical_root",
+              "canonical_allusion",
+              "thematic_echo",
+              "exact_quotation",
+              "textual_variant",
+              "editorial_interpretation"
+            ]
+          },
+          "keywords": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "passage_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "steps": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "required": [
+                "role",
+                "term",
+                "strong",
+                "gloss"
+              ],
+              "properties": {
+                "role": {
+                  "type": "string",
+                  "enum": [
+                    "hebrew",
+                    "septuagint",
+                    "new-testament",
+                    "aramaic"
+                  ]
+                },
+                "term": {
+                  "type": "string"
+                },
+                "script": {
+                  "type": "string"
+                },
+                "transliteration": {
+                  "type": "string"
+                },
+                "strong": {
+                  "type": "string",
+                  "pattern": "^[HG]\\d+$"
+                },
+                "gloss": {
+                  "type": "string"
+                },
+                "references": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "rabbinic_notes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "heading",
+          "citation",
+          "work",
+          "summary"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "heading": {
+            "type": "string"
+          },
+          "citation": {
+            "type": "string",
+            "minLength": 1
+          },
+          "work": {
+            "type": "string",
+            "minLength": 1
+          },
+          "edition": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string",
+            "minLength": 1
+          },
+          "sefaria_url": {
+            "type": "string"
+          },
+          "links": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "label",
+                "url"
+              ],
+              "properties": {
+                "label": {
+                  "type": "string"
+                },
+                "url": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "passage_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "topic_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "ancient_parallels": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "citation",
+          "tradition",
+          "summary"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "citation": {
+            "type": "string"
+          },
+          "tradition": {
+            "type": "string"
+          },
+          "date_label": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "explanation": {
+            "type": "string"
+          },
+          "source_url": {
+            "type": "string"
+          },
+          "passage_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "location_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "locations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "ancient_name",
+          "modern_name",
+          "country"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "ancient_name": {
+            "type": "string"
+          },
+          "modern_name": {
+            "type": "string"
+          },
+          "country": {
+            "type": "string"
+          },
+          "latitude": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "longitude": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "pinned": {
+            "type": "boolean"
+          },
+          "identification": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          },
+          "passage_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "bibliography": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "content_hash": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    }
+  }
+}

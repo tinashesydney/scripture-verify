@@ -1,0 +1,211 @@
+"""Render audit reports as Rich terminal text, JSON, Markdown, or SARIF 2.1.0."""
+
+from __future__ import annotations
+
+import json
+import sys
+
+from rich.console import Console
+from rich.panel import Panel
+from rich.table import Table
+from rich.text import Text
+
+from scripture_verify.diagnostics import DIAGNOSTICS
+from scripture_verify.models import ERROR, INFO, WARNING, AuditReport
+from scripture_verify.version import __version__
+
+_SEVERITY_STYLE = {
+    ERROR: "bold red",
+    WARNING: "yellow",
+    INFO: "cyan",
+}
+
+_SARIF_LEVEL = {
+    ERROR: "error",
+    WARNING: "warning",
+    INFO: "note",
+}
+
+
+def render_json(report: AuditReport) -> str:
+    return json.dumps(report.to_dict(), indent=2, ensure_ascii=False) + "\n"
+
+
+def render_sarif(report: AuditReport) -> str:
+    """Render an AuditReport as valid SARIF 2.1.0 JSON for GitHub Code Scanning."""
+    rules = [
+        {
+            "id": rule.code,
+            "name": rule.name,
+            "shortDescription": {"text": rule.short_description},
+            "defaultConfiguration": {"level": rule.default_level},
+            "properties": {"category": rule.category},
+        }
+        for rule in DIAGNOSTICS.values()
+    ]
+    results = []
+    for finding in report.findings:
+        rule_id = finding.code or "SV701"
+        result: dict = {
+            "ruleId": rule_id,
+            "level": _SARIF_LEVEL.get(finding.severity, "note"),
+            "message": {"text": finding.message},
+        }
+        if finding.path:
+            region = {"startLine": finding.line} if finding.line and finding.line >= 1 else {"startLine": 1}
+            result["locations"] = [
+                {
+                    "physicalLocation": {
+                        "artifactLocation": {"uri": finding.path},
+                        "region": region,
+                    }
+                }
+            ]
+        results.append(result)
+
+    sarif = {
+        "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+        "version": "2.1.0",
+        "runs": [
+            {
+                "tool": {
+                    "driver": {
+                        "name": "scripture-verify",
+                        "version": __version__,
+                        "informationUri": "https://github.com/tinashesydney/scripture-verify",
+                        "rules": rules,
+                    }
+                },
+                "results": results,
+                "properties": {
+                    "dimensions": dict(report.dimensions),
+                },
+            }
+        ],
+    }
+    return json.dumps(sarif, indent=2, ensure_ascii=False) + "\n"
+
+
+def render_markdown(report: AuditReport, *, verbose: bool = False) -> str:
+    lines = [
+        "# Scripture Verify Report",
+        "",
+        (
+            f"- Summary: {report.error_count} errors, "
+            f"{report.warning_count} warnings, {report.info_count} notes"
+        ),
+        (
+            "- Dimensions: "
+            + ", ".join(f"{k}={v}" for k, v in report.dimensions.items())
+        ),
+        "",
+    ]
+    for item in report.compliance:
+        notice = "present" if item.copyright_notice else "not detected"
+        profile_txt = f" ({item.profile['id']})" if item.profile else ""
+        lines.extend(
+            [
+                f"## Compliance: `{item.path}`{profile_txt}",
+                "",
+                f"- Citations: {item.citation_count}",
+                f"- Verse occurrences: {item.verse_occurrences} ({item.unique_verses} unique)",
+                (
+                    f"- Scripture words: {item.scripture_words} / {item.total_words} "
+                    f"({item.scripture_percent:.2f}%)"
+                ),
+                f"- Prose words: {item.prose_words}",
+                f"- Configured limits: {item.max_verses} verses, {item.max_percent:g}%",
+                f"- Copyright notice: {notice}",
+                "",
+            ]
+        )
+    rows = [
+        finding
+        for finding in report.findings
+        if verbose or finding.severity != INFO
+    ]
+    if rows:
+        lines.extend(
+            [
+                "## Findings",
+                "",
+                "| Code | Severity | Check | Location | Detail |",
+                "| --- | --- | --- | --- | --- |",
+            ]
+        )
+        for finding in rows:
+            detail = finding.message.replace("|", "\\|")
+            location = finding.location.replace("|", "\\|")
+            lines.append(
+                f"| {finding.code or '-'} | {finding.severity} | {finding.verifier} | {location} | {detail} |"
+            )
+        lines.append("")
+    else:
+        lines.append("No errors or warnings.")
+        lines.append("")
+    return "\n".join(lines)
+
+
+def render_text(report: AuditReport, *, verbose: bool = False, console: Console | None = None) -> None:
+    console = console or Console()
+    for item in report.compliance:
+        notice = "present" if item.copyright_notice else "not detected"
+        if item.over_verse_limit or item.over_percent_limit or item.missing_copyright:
+            state = "[bold red]over a configured limit[/bold red]"
+        else:
+            state = "[green]within the configured limits[/green]"
+        parts = [
+            f"Citations: {item.citation_count}",
+            f"Verse occurrences: {item.verse_occurrences} ({item.unique_verses} unique)",
+            (
+                f"Scripture words: {item.scripture_words} / {item.total_words} "
+                f"({item.scripture_percent:.2f}%)"
+            ),
+            f"Prose words: {item.prose_words}",
+            f"Limits: {item.max_verses} verses, {item.max_percent:g}%",
+            f"Copyright notice: {notice}",
+        ]
+        if item.profile:
+            parts.insert(0, f"Profile: {item.profile['id']} ({item.profile['publisher']}, effective {item.profile['effective_date']})")
+        body = "\n".join(parts)
+        console.print(Panel(body, title=f"Compliance · {item.path}", subtitle=state))
+    rows = [
+        finding
+        for finding in report.findings
+        if verbose or finding.severity != INFO
+    ]
+    if rows:
+        table = Table(show_lines=False, pad_edge=False)
+        table.add_column("Code", no_wrap=True)
+        table.add_column("Severity", no_wrap=True)
+        table.add_column("Check", no_wrap=True)
+        table.add_column("Location")
+        table.add_column("Detail")
+        for finding in rows:
+            style = _SEVERITY_STYLE.get(finding.severity, "")
+            table.add_row(
+                finding.code or "-",
+                Text(finding.severity, style=style),
+                finding.verifier,
+                finding.location,
+                finding.message,
+            )
+        console.print(table)
+    else:
+        console.print("No errors or warnings.")
+    console.print(
+        f"{report.error_count} errors, {report.warning_count} warnings, {report.info_count} notes."
+    )
+
+
+def emit_report(report: AuditReport, fmt: str, *, verbose: bool = False) -> None:
+    if fmt == "json":
+        sys.stdout.write(render_json(report))
+        return
+    if fmt == "sarif":
+        sys.stdout.write(render_sarif(report))
+        return
+    if fmt == "markdown":
+        sys.stdout.write(render_markdown(report, verbose=verbose))
+        return
+    render_text(report, verbose=verbose)

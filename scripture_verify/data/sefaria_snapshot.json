@@ -1,0 +1,107 @@
+{
+  "snapshot_version": 1,
+  "snapshot_date": "2026-12-20",
+  "license": "CC0 / Public Domain reference index metadata",
+  "source": "Curated offline Sefaria citation snapshot for deterministic CI",
+  "entries": {
+    "chullin 91a": {
+      "query": "Chullin 91a",
+      "status": "verified",
+      "canonical": "Chullin 91a",
+      "url": "https://www.sefaria.org/Chullin.91a",
+      "snippet": "Rav Yehuda said in the name of Rav: Jacob left behind small jars and returned for them.",
+      "message": "Verified Chullin 91a (bundled offline snapshot 2026-12-20).",
+      "language": "en"
+    },
+    "berakhot 2a": {
+      "query": "Berakhot 2a",
+      "status": "verified",
+      "canonical": "Berakhot 2a",
+      "url": "https://www.sefaria.org/Berakhot.2a",
+      "snippet": "From what time may one recite the Shema in the evening?",
+      "message": "Verified Berakhot 2a (bundled offline snapshot 2026-12-20).",
+      "language": "en"
+    },
+    "shabbat 31a": {
+      "query": "Shabbat 31a",
+      "status": "verified",
+      "canonical": "Shabbat 31a",
+      "url": "https://www.sefaria.org/Shabbat.31a",
+      "snippet": "Hillel said to him: That which is hateful to you, do not do to your fellow; that is the entire Torah.",
+      "message": "Verified Shabbat 31a (bundled offline snapshot 2026-12-20).",
+      "language": "en"
+    },
+    "sanhedrin 37a": {
+      "query": "Sanhedrin 37a",
+      "status": "verified",
+      "canonical": "Sanhedrin 37a",
+      "url": "https://www.sefaria.org/Sanhedrin.37a",
+      "snippet": "Whoever destroys a single soul, Scripture accounts it as if he had destroyed an entire world.",
+      "message": "Verified Sanhedrin 37a (bundled offline snapshot 2026-12-20).",
+      "language": "en"
+    },
+    "bava metzia 59b": {
+      "query": "Bava Metzia 59b",
+      "status": "verified",
+      "canonical": "Bava Metzia 59b",
+      "url": "https://www.sefaria.org/Bava_Metzia.59b",
+      "snippet": "It is not in heaven (Lo bashamayim hi).",
+      "message": "Verified Bava Metzia 59b (bundled offline snapshot 2026-12-20).",
+      "language": "en"
+    },
+    "pirkei avot 1:1": {
+      "query": "Pirkei Avot 1:1",
+      "status": "verified",
+      "canonical": "Pirkei Avot 1:1",
+      "url": "https://www.sefaria.org/Pirkei_Avot.1.1",
+      "snippet": "Moses received the Torah from Sinai and transmitted it to Joshua.",
+      "message": "Verified Pirkei Avot 1:1 (bundled offline snapshot 2026-12-20).",
+      "language": "en"
+    },
+    "bereshit rabbah 1:1": {
+      "query": "Bereshit Rabbah 1:1",
+      "status": "verified",
+      "canonical": "Bereishit Rabbah 1:1",
+      "url": "https://www.sefaria.org/Bereishit_Rabbah.1.1",
+      "snippet": "Rabbi Oshaya opened: Then I was by Him as an amon (artisan/nursling).",
+      "message": "Verified Bereishit Rabbah 1:1 (bundled offline snapshot 2026-12-20).",
+      "language": "en"
+    },
+    "bereshit rabbah 39:1": {
+      "query": "Bereshit Rabbah 39:1",
+      "status": "verified",
+      "canonical": "Bereishit Rabbah 39:1",
+      "url": "https://www.sefaria.org/Bereishit_Rabbah.39.1",
+      "snippet": "Rabbi Yitzchak opened with a parable of a traveler seeing a palace illuminated.",
+      "message": "Verified Bereishit Rabbah 39:1 (bundled offline snapshot 2026-12-20).",
+      "language": "en"
+    },
+    "rashi on genesis 12:2": {
+      "query": "Rashi on Genesis 12:2",
+      "status": "verified",
+      "canonical": "Rashi on Genesis 12:2",
+      "url": "https://www.sefaria.org/Rashi_on_Genesis.12.2",
+      "snippet": "And I will make of you a great nation — because traveling diminishes three things, He promised three blessings.",
+      "message": "Verified Rashi on Genesis 12:2 (bundled offline snapshot 2026-12-20).",
+      "language": "en"
+    },
+    "rashi on 1 kings 10:1": {
+      "query": "Rashi on 1 Kings 10:1",
+      "status": "verified",
+      "canonical": "Rashi on I Kings 10:1",
+      "url": "https://www.sefaria.org/Rashi_on_I_Kings.10.1",
+      "snippet": "Concerning the name of the Lord — the Queen of Sheba heard of Solomon's wisdom linked to the Temple.",
+      "message": "Verified Rashi on I Kings 10:1 (bundled offline snapshot 2026-12-20).",
+      "language": "en"
+    },
+    "mishneh torah, kings and wars 11:1": {
+      "query": "Mishneh Torah, Kings and Wars 11:1",
+      "status": "verified",
+      "canonical": "Mishneh Torah, Kings and Wars 11:1",
+      "url": "https://www.sefaria.org/Mishneh_Torah%2C_Kings_and_Wars.11.1",
+      "snippet": "In the future, the Messianic King will arise and renew the Davidic dynasty.",
+      "message": "Verified Mishneh Torah, Kings and Wars 11:1 (bundled offline snapshot 2026-12-20).",
+      "language": "en"
+    }
+  }
+}

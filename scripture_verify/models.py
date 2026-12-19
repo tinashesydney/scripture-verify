@@ -1,0 +1,141 @@
+"""Shared result types for the verifiers and the CLI."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+from scripture_verify.version import __version__
+
+ERROR = "error"
+WARNING = "warning"
+INFO = "info"
+
+
+@dataclass
+class Finding:
+    """One issue or note produced by a verifier."""
+
+    verifier: str
+    severity: str
+    message: str
+    path: str | None = None
+    line: int | None = None
+    ref: str | None = None
+    url: str | None = None
+    details: dict = field(default_factory=dict)
+    code: str = ""
+
+    def to_dict(self) -> dict:
+        return {
+            "code": self.code,
+            "verifier": self.verifier,
+            "severity": self.severity,
+            "message": self.message,
+            "path": self.path,
+            "line": self.line,
+            "ref": self.ref,
+            "url": self.url,
+            "details": self.details,
+        }
+
+    @property
+    def location(self) -> str:
+        if not self.path:
+            return ""
+        if self.line:
+            return f"{self.path}:{self.line}"
+        return self.path
+
+
+@dataclass
+class ComplianceReport:
+    """Quotation-limit figures for one file."""
+
+    path: str
+    citation_count: int
+    verse_occurrences: int
+    unique_verses: int
+    scripture_words: int
+    prose_words: int
+    total_words: int
+    scripture_percent: float
+    copyright_notice: bool
+    max_verses: int
+    max_percent: float
+    over_verse_limit: bool
+    over_percent_limit: bool
+    missing_copyright: bool
+    citations: list[dict] = field(default_factory=list)
+    findings: list[Finding] = field(default_factory=list)
+    profile: dict | None = None
+
+    def to_dict(self) -> dict:
+        payload = {
+            "path": self.path,
+            "citation_count": self.citation_count,
+            "verse_occurrences": self.verse_occurrences,
+            "unique_verses": self.unique_verses,
+            "scripture_words": self.scripture_words,
+            "prose_words": self.prose_words,
+            "total_words": self.total_words,
+            "scripture_percent": self.scripture_percent,
+            "copyright_notice": self.copyright_notice,
+            "max_verses": self.max_verses,
+            "max_percent": self.max_percent,
+            "over_verse_limit": self.over_verse_limit,
+            "over_percent_limit": self.over_percent_limit,
+            "missing_copyright": self.missing_copyright,
+            "citations": self.citations,
+        }
+        if self.profile is not None:
+            payload["profile"] = self.profile
+        return payload
+
+
+def default_dimensions() -> dict[str, str]:
+    return {
+        "reference_exists": "not_checked",
+        "quotation_match": "not_checked",
+        "lexical_occurrence": "not_checked",
+        "permissions_status": "not_checked",
+        "source_availability": "not_checked",
+    }
+
+
+@dataclass
+class AuditReport:
+    """Combined result of every enabled verifier."""
+
+    files: list[str]
+    findings: list[Finding] = field(default_factory=list)
+    compliance: list[ComplianceReport] = field(default_factory=list)
+    dimensions: dict[str, str] = field(default_factory=default_dimensions)
+
+    def count(self, severity: str) -> int:
+        return sum(1 for finding in self.findings if finding.severity == severity)
+
+    @property
+    def error_count(self) -> int:
+        return self.count(ERROR)
+
+    @property
+    def warning_count(self) -> int:
+        return self.count(WARNING)
+
+    @property
+    def info_count(self) -> int:
+        return self.count(INFO)
+
+    def to_dict(self) -> dict:
+        return {
+            "version": __version__,
+            "files": self.files,
+            "dimensions": dict(self.dimensions),
+            "summary": {
+                "errors": self.error_count,
+                "warnings": self.warning_count,
+                "infos": self.info_count,
+            },
+            "compliance": [item.to_dict() for item in self.compliance],
+            "findings": [item.to_dict() for item in self.findings],
+        }
