@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "scripture-verify"
-version = "2.0.0"
+version = "2.1.0"
 description = "Deterministic linter for Scripture citations, dated publisher quotation profiles, rabbinic references, Strong's numbers, and Open Study Format (OSF v1) files."
 readme = "README.md"
 license = { text = "MIT" }

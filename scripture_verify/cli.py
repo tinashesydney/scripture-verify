@@ -60,7 +60,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--profile",
         choices=sorted(PROFILES),
         default=None,
-        help="dated publisher quotation profile (e.g. lockman-nasb, crossway-esv-2025, biblica-niv, tyndale-nlt)",
+        help=(
+            "dated publisher quotation profile "
+            "(lockman-nasb, crossway-esv-2025, biblica-niv, tyndale-nlt, thomas-nelson-nkjv)"
+        ),
     )
     limits.add_argument("--max-verses", type=int, default=None, help="override verse-occurrence ceiling")
     limits.add_argument(
@@ -271,7 +274,11 @@ def _cmd_profiles(args: argparse.Namespace) -> int:
     for p in profiles:
         op = "<" if p.percent_operator == "gte" else "<="
         ai = "AI license required" if p.ai_requires_license else "check AI policy"
-        print(f"{p.id:20s} | {p.publisher:26s} | <= {p.max_verses} verses | {op} {p.max_percent:g}% | {p.effective_date} | {ai}")
+        book = f"<{p.max_book_percent:g}%/book" if p.max_book_percent is not None else "no book cap"
+        print(
+            f"{p.id:22s} | {p.publisher:28s} | <= {p.max_verses} verses | "
+            f"{op} {p.max_percent:g}% | {book:12s} | {p.effective_date} | {ai}"
+        )
     return EXIT_OK
 
 

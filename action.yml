@@ -11,7 +11,7 @@ inputs:
     required: false
     default: "."
   profile:
-    description: "Dated publisher quotation profile (lockman-nasb, crossway-esv-2025, biblica-niv, tyndale-nlt)"
+    description: "Dated publisher quotation profile (lockman-nasb, crossway-esv-2025, biblica-niv, tyndale-nlt, thomas-nelson-nkjv)"
     required: false
     default: ""
   strict:

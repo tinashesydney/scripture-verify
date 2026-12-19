@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 
+from scripture_verify.canon import BOOKS, BY_NAME
 from scripture_verify.models import ERROR, WARNING, ComplianceReport, Finding
 from scripture_verify.profiles import PublisherProfile, get_profile
 from scripture_verify.scripture import (
@@ -97,6 +98,21 @@ def _percent(part: int, whole: int) -> float:
     if whole <= 0:
         return 0.0
     return round(part / whole * 100, 2)
+
+
+_BOOK_ORDER = {book.name: index for index, book in enumerate(BOOKS)}
+
+
+def _unique_verses_by_book(refs: list[ScriptureRef]) -> dict[str, int]:
+    """Count distinct canonical verses cited in each book."""
+
+    keys: dict[str, set[tuple[int, int]]] = {}
+    for ref in refs:
+        if not ref.valid:
+            continue
+        for book, chapter, verse in iter_verse_keys(ref):
+            keys.setdefault(book, set()).add((chapter, verse))
+    return {book: len(verses) for book, verses in keys.items()}
 
 
 def check_compliance(
@@ -196,6 +212,52 @@ def check_compliance(
                 },
             )
         )
+    effective_max_book_percent = resolved_profile.max_book_percent if resolved_profile else None
+    book_shares: list[dict] = []
+    over_book_limit = False
+    if resolved_profile is not None and effective_max_book_percent is not None:
+        quoted_by_book = _unique_verses_by_book(valid)
+        for book_name in sorted(quoted_by_book, key=lambda name: _BOOK_ORDER.get(name, 10_000)):
+            book = BY_NAME[book_name]
+            quoted = quoted_by_book[book_name]
+            total = book.verse_total
+            share = _percent(quoted, total)
+            over = resolved_profile.is_over_book_percent(quoted, total)
+            book_shares.append(
+                {
+                    "book": book_name,
+                    "quoted_verses": quoted,
+                    "book_verses": total,
+                    "book_percent": share,
+                    "over_limit": over,
+                }
+            )
+            if not over:
+                continue
+            over_book_limit = True
+            findings.append(
+                Finding(
+                    verifier="compliance",
+                    severity=ERROR,
+                    code="SV505",
+                    message=(
+                        f"{book_name} quotations cover {quoted} of {total} canonical verses "
+                        f"({share:.2f}%), which is not under the single-book limit of "
+                        f"{effective_max_book_percent:g}%{profile_label}."
+                    ),
+                    path=path,
+                    ref=book_name,
+                    details={
+                        "book": book_name,
+                        "quoted_verses": quoted,
+                        "book_verses": total,
+                        "book_percent": share,
+                        "max_book_percent": effective_max_book_percent,
+                        "profile": resolved_profile.id,
+                    },
+                )
+            )
+
     if missing_copyright:
         findings.append(
             Finding(
@@ -248,4 +310,7 @@ def check_compliance(
         citations=citations,
         findings=findings,
         profile=resolved_profile.to_dict() if resolved_profile else None,
+        max_book_percent=effective_max_book_percent,
+        over_book_limit=over_book_limit,
+        book_shares=book_shares,
     )

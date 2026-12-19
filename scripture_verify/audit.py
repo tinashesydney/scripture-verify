@@ -81,7 +81,7 @@ def _compute_dimensions(report: AuditReport, options: AuditOptions) -> dict[str,
     if options.scripture:
         perm_errors = [
             f for f in report.findings
-            if f.severity == ERROR and f.code in {"SV501", "SV502", "SV503"}
+            if f.severity == ERROR and f.code in {"SV501", "SV502", "SV503", "SV505"}
         ]
         perm_warns = [
             f for f in report.findings
@@ -99,7 +99,7 @@ def _compute_dimensions(report: AuditReport, options: AuditOptions) -> dict[str,
     if options.strongs:
         lex_errors = [
             f for f in report.findings
-            if f.severity == ERROR and f.code in {"SV301", "SV302"}
+            if f.severity == ERROR and f.code in {"SV301", "SV302", "SV304"}
         ]
         dims["lexical_occurrence"] = "fail" if lex_errors else "pass"
 

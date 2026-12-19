@@ -1,9 +1,17 @@
-"""Strong's range checks and the bundled lexicon."""
+"""Strong's range checks, the Greek denylist, and the bundled lexicon."""
 
 import json
 from pathlib import Path
 
-from scripture_verify.strongs import check_strongs, load_lexicon
+import pytest
+
+from scripture_verify.strongs import (
+    GREEK_EXCLUDED_CONCORDANCE_KEYS,
+    GREEK_STRONGS_DENYLIST,
+    GREEK_UNASSIGNED_NUMBERS,
+    check_strongs,
+    load_lexicon,
+)
 
 
 def test_range_format_and_gloss():
@@ -52,6 +60,109 @@ def test_json_and_csv_extensions(tmp_path: Path):
 
     still_out = check_strongs("H99999", "t.md", lexicon)
     assert still_out[0].severity == "error"
+
+
+def test_greek_denylist_is_105_entries():
+    assert len(GREEK_UNASSIGNED_NUMBERS) == 101
+    assert GREEK_UNASSIGNED_NUMBERS == frozenset({2717, *range(3203, 3303)})
+    assert GREEK_EXCLUDED_CONCORDANCE_KEYS == frozenset({1400, 1418, 4452, 5104})
+    assert GREEK_UNASSIGNED_NUMBERS.isdisjoint(GREEK_EXCLUDED_CONCORDANCE_KEYS)
+    assert len(GREEK_STRONGS_DENYLIST) == 105
+    assert 2716 not in GREEK_STRONGS_DENYLIST
+    assert 2718 not in GREEK_STRONGS_DENYLIST
+    assert 3202 not in GREEK_STRONGS_DENYLIST
+    assert 3303 not in GREEK_STRONGS_DENYLIST
+
+
+def _strongs_errors(token: str):
+    return [finding for finding in check_strongs(token, "t.md") if finding.severity == "error"]
+
+
+@pytest.mark.parametrize(
+    "token",
+    [
+        "G2717",
+        "G3203",
+        "G3302",
+        "G1400",
+        "G1418",
+        "G4452",
+        "G5104",
+        "G3250",
+        "g2717",
+        "G03203",
+    ],
+)
+def test_denied_greek_strongs_fail(token: str):
+    errors = _strongs_errors(token)
+    assert len(errors) == 1
+    error = errors[0]
+    assert error.code == "SV304"
+    assert error.ref == f"G{int(token[1:])}"
+    assert "invalid/unassigned Strong's number" in error.message
+    infos = [finding for finding in check_strongs(token, "t.md") if finding.severity == "info"]
+    assert infos == []
+
+
+@pytest.mark.parametrize("token", ["G2716", "G2718", "G3202", "G3303", "G1399", "G1401", "G4451", "G4453", "G5103", "G5105", "G5624"])
+def test_valid_greek_neighbors_pass(token: str):
+    findings = check_strongs(token, "t.md")
+    assert not any(finding.severity == "error" for finding in findings)
+    assert any(
+        finding.severity == "info" and finding.ref == token and finding.code in {"SV302", "SV303"}
+        for finding in findings
+    )
+
+
+def test_unassigned_block_fails_and_edges_pass():
+    block = " ".join(f"G{number}" for number in range(3203, 3303))
+    findings = check_strongs(block, "t.md")
+    errors = [finding for finding in findings if finding.severity == "error"]
+    assert {finding.ref for finding in errors} == {f"G{number}" for number in range(3203, 3303)}
+    assert {finding.code for finding in errors} == {"SV304"}
+    assert not any(finding.severity == "info" for finding in findings)
+
+    edges = check_strongs("G3202 G3303", "t.md")
+    assert not any(finding.severity == "error" for finding in edges)
+
+
+def test_out_of_range_is_still_sv301_not_denylist():
+    errors = _strongs_errors("G5625")
+    assert len(errors) == 1
+    assert errors[0].code == "SV301"
+    assert "G1–G5624" in errors[0].message
+
+
+def test_excluded_and_unassigned_reasons_differ():
+    excluded = _strongs_errors("G1400")[0]
+    unassigned = _strongs_errors("G2717")[0]
+    assert excluded.details["reason"] == "excluded concordance key"
+    assert unassigned.details["reason"] == "unassigned Greek Strong's number"
+
+
+def test_lexicon_extension_cannot_whitelist_denied_number(tmp_path: Path):
+    extension = tmp_path / "lexicon.json"
+    extension.write_text(
+        json.dumps({"G2717": {"lemma": "unused", "transliteration": "unused", "gloss": "unused", "aliases": ["unused"]}}),
+        encoding="utf-8",
+    )
+    lexicon = load_lexicon(extension)
+    findings = check_strongs("unused (G2717)", "t.md", lexicon)
+    errors = [finding for finding in findings if finding.severity == "error"]
+    assert len(errors) == 1
+    assert errors[0].code == "SV304"
+    assert errors[0].ref == "G2717"
+    assert not any(finding.severity == "info" for finding in findings)
+
+
+def test_denied_strongs_fails_lexical_dimension(tmp_path: Path):
+    from scripture_verify.audit import AuditOptions, audit_path
+
+    doc = tmp_path / "denied.md"
+    doc.write_text("See G2717 in the margin.\n", encoding="utf-8")
+    report = audit_path(doc, AuditOptions(scripture=False, sefaria=False, strongs=True))
+    assert any(finding.code == "SV304" and finding.severity == "error" for finding in report.findings)
+    assert report.dimensions["lexical_occurrence"] == "fail"
 
 
 def test_bad_extension_suffix(tmp_path: Path):

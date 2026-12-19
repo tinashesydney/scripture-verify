@@ -22,7 +22,16 @@ from scripture_verify.sefaria import SefariaClient
 
 def test_all_four_profiles_registered():
     ids = {p.id for p in list_profiles()}
-    assert {"lockman-nasb", "crossway-esv-2025", "biblica-niv", "tyndale-nlt"} <= ids
+    assert {
+        "lockman-nasb",
+        "crossway-esv-2025",
+        "biblica-niv",
+        "tyndale-nlt",
+        "thomas-nelson-nkjv",
+    } <= ids
+    assert get_profile("thomas-nelson-nkjv").max_book_percent == 50.0
+    for profile_id in ("crossway-esv-2025", "biblica-niv", "tyndale-nlt"):
+        assert get_profile(profile_id).max_book_percent == 50.0
     with pytest.raises(ValueError):
         get_profile("nonexistent-publisher")
 
@@ -284,6 +293,21 @@ def test_mcp_server_protocol_and_all_four_tools():
     r2 = handle_tool_call("check_publisher_compliance", {"text": "John 3:16. Copyright © Crossway.", "profile": "crossway-esv-2025"})
     assert r2["compliant"] is True
     assert r2["profile"]["id"] == "crossway-esv-2025"
+
+    notice = "Scripture quotations. Copyright © 2026. Used by permission."
+    under_book = handle_tool_call(
+        "check_publisher_compliance",
+        {"text": f"2 John 1-6. {notice}", "profile": "thomas-nelson-nkjv"},
+    )
+    assert under_book["compliant"] is True
+    assert under_book["report"]["over_book_limit"] is False
+    over_book = handle_tool_call(
+        "check_publisher_compliance",
+        {"text": f"2 John 1-7. {notice}", "profile": "thomas-nelson-nkjv"},
+    )
+    assert over_book["compliant"] is False
+    assert over_book["report"]["over_book_limit"] is True
+    assert any(finding["code"] == "SV505" for finding in over_book["findings"])
 
     r3 = handle_tool_call("validate_osf_study", {"study": _sample_osf_study(), "verify_hash": True})
     assert r3["valid"] is True

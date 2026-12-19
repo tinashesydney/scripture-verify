@@ -15,6 +15,12 @@
 | **[open-bible-magazine-builder](https://github.com/tinashesydney/open-bible-magazine-builder)** | Compiles Markdown study books to magazine-style A4 PDFs, checks compliance via `scripture-verify`, and exports OSF v1 JSON |
 | **[covenant-explorer](https://github.com/tinashesydney/covenant-explorer)** | Interactive web workspace that loads any OSF v1 JSON study (built-in, `?study=<https-url>`, or drag-and-drop) |
 
+## What's New in v2.1.0
+
+- **Greek Strong's denylist (105 numbers).** The linter rejects 101 unassigned Greek Strong's numbers — `G2717` and `G3203` through `G3302` inclusive — and 4 excluded concordance keys: `G1400`, `G1418`, `G4452`, and `G5104`. Each one is an **SV304** error (`invalid/unassigned Strong's number`), including when the integer sits inside `G1`–`G5624`. Valid neighbors pass, including `G2716`, `G2718`, `G3202`, and `G3303`. Denied numbers stay invalid when a lexicon extension lists them. Numbers outside `G1`–`G5624` remain **SV301**.
+- **Single-book 50% quotation cap.** `crossway-esv-2025`, `biblica-niv`, `tyndale-nlt`, and `thomas-nelson-nkjv` require quotations to stay under 50% of any one Bible book. The share is unique verses cited in that book divided by its canonical verse count, so short books use their real lengths: 2 John 13, 3 John 15, Obadiah 21, Philemon 25, and Jude 25. Quoting 7 of 13 verses in 2 John, 8 of 15 in 3 John, 11 of 21 in Obadiah, or 13 of 25 in Philemon or Jude fails with **SV505**. Quoting 6 of 13 verses in 2 John passes. An exact half of a book also fails.
+- **`thomas-nelson-nkjv`.** Thomas Nelson NKJV gratis-use profile: up to 500 verses, less than 25% of the total text, and less than 50% of any single book, with the required copyright notice. Source: the HarperCollins Christian permissions checklist.
+
 ## What's New in v2.0
 
 - **Open Study Format (`osf/v1/schema.json`):** JSON Schema 2020-12 spec + SHA-256 `content_hash` validator (`scripture-verify osf validate`).
