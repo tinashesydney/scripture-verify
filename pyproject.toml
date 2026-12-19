@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "scripture-verify"
-version = "2.3.0"
+version = "2.4.0"
 description = "Deterministic linter for Scripture citations, dated publisher quotation profiles, rabbinic references, Strong's numbers, and Open Study Format (OSF v1) files."
 readme = "README.md"
 license = { text = "MIT" }
@@ -30,7 +30,7 @@ dependencies = ["rich>=13", "jsonschema>=4.20"]
 
 [project.optional-dependencies]
 mcp = ["mcp>=1.0"]
-dev = ["pytest>=8", "jsonschema>=4.20"]
+dev = ["pytest>=8", "jsonschema>=4.20", "hypothesis>=6.100"]
 
 [project.scripts]
 scripture-verify = "scripture_verify.cli:main"

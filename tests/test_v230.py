@@ -51,8 +51,10 @@ def test_version_files_match():
         cite_version.group(1),
         __version__,
     }
-    assert versions == {"2.3.0"}
+    assert versions == {"2.4.0"}
     assert 'from scripture_verify.version import __version__' in init_text
+    assert "def __getattr__" in init_text
+    assert "from scripture_verify.sefaria import" not in init_text
 
 
 def test_sv504_is_advisory_under_strict_and_respected_by_fail_on(tmp_path: Path, capsys):
@@ -252,6 +254,7 @@ def test_sarif_210_structure(tmp_path: Path, monkeypatch, capsys):
     assert location["artifactLocation"]["uri"] == "study.md"
     assert location["artifactLocation"]["uriBaseId"] == "%SRCROOT%"
     assert location["region"]["startColumn"] >= 1
+    assert run["columnKind"] == "unicodeCodePoints"
     assert re.fullmatch(r"[0-9a-f]{64}", sv101["partialFingerprints"]["scriptureVerify/v1"])
     verbose = main(["audit", "study.md", "--offline", "--no-sefaria", "--format", "sarif", "--verbose", "--no-cache"])
     assert verbose == EXIT_OK
@@ -296,7 +299,7 @@ def test_mcp_structured_content_and_path_restriction(tmp_path: Path, monkeypatch
     monkeypatch.setattr("scripture_verify.mcp_server.MAX_OSF_BYTES", 1)
     with pytest.raises(ValueError, match="5 MB"):
         handle_tool_call("validate_osf_study", {"path": str(big)})
-    assert MAX_OSF_BYTES == 5 * 1024 * 1024
+    assert MAX_OSF_BYTES == 5_000_000
     monkeypatch.setattr("scripture_verify.mcp_server.MAX_OSF_BYTES", MAX_OSF_BYTES)
     allowed = tmp_path / "ok.json"
     allowed.write_text((CONFORMANCE / "valid" / "minimal.json").read_text(encoding="utf-8"), encoding="utf-8")
@@ -341,6 +344,9 @@ def test_doctor_and_action_contract():
     assert body
     assert not any("${{ inputs." in line for line in body)
     assert not any("${{ github." in line for line in body)
+    assert "audit --" in "\n".join(body)
+    assert 'case "$INPUT_FORMAT"' in "\n".join(body)
+    assert "lockman-nasb" in "\n".join(body)
     assert (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8").startswith("name: CI\n")
     ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
     assert "permissions:\n  contents: read" in ci

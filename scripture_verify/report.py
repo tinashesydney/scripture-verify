@@ -6,6 +6,7 @@ import hashlib
 import json
 import re
 from pathlib import Path
+from urllib.parse import quote
 
 from rich.console import Console
 from rich.panel import Panel
@@ -43,18 +44,24 @@ def _rule_texts(rule: DiagnosticRule) -> tuple[str, str]:
     return full, help_text
 
 
+def _percent_encode_uri(path: str) -> str:
+    """Percent-encode each URI path segment and keep ``/`` separators."""
+
+    return "/".join(quote(segment, safe="") for segment in path.split("/"))
+
+
 def _repository_uri(path: str) -> str:
     """Repository-relative POSIX path. Absolute paths outside the cwd keep a POSIX tail."""
 
     candidate = Path(path)
     try:
-        relative = candidate.resolve().relative_to(Path.cwd().resolve())
-        return relative.as_posix()
+        text = candidate.resolve().relative_to(Path.cwd().resolve()).as_posix()
     except (OSError, ValueError):
         text = candidate.as_posix()
         if len(text) >= 2 and text[1] == ":":
             text = text[2:]
-        return text.lstrip("/") or candidate.name
+        text = text.lstrip("/") or candidate.name
+    return _percent_encode_uri(text)
 
 
 def _normalized_ref(finding: Finding) -> str:
@@ -127,6 +134,7 @@ def render_sarif(report: AuditReport, *, verbose: bool = False) -> str:
         "version": "2.1.0",
         "runs": [
             {
+                "columnKind": "unicodeCodePoints",
                 "tool": {
                     "driver": {
                         "name": "scripture-verify",
@@ -270,6 +278,10 @@ def render_text(report: AuditReport, *, verbose: bool = False, console: Console 
         console.print(table)
     else:
         console.print("No errors or warnings.")
+    console.print(
+        "Dimensions: " + ", ".join(f"{key}={value}" for key, value in report.dimensions.items()),
+        soft_wrap=True,
+    )
     console.print(
         f"{report.error_count} errors, {report.warning_count} warnings, {report.info_count} notes."
     )

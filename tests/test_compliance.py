@@ -220,9 +220,9 @@ def _quotation_of_ratio(scripture_words: int, total_words: int) -> str:
     quoted = " ".join(["alpha"] * scripture_words)
     notice = "Scripture quotations are from the ESV Bible. Copyright © 2001 by Crossway."
     core = f'John 3:16 "{quoted}" {notice}'
-    from scripture_verify.compliance import _WORD
+    from scripture_verify.compliance import count_words
 
-    have = len(_WORD.findall(core))
+    have = count_words(core)
     pad = total_words - have
     assert pad >= 0
     return core + " " + " ".join(["beta"] * pad)
@@ -242,6 +242,34 @@ def test_unrounded_percent_boundaries():
     assert over.scripture_percent == 25.0
     assert over.over_percent_limit is True
     assert any(finding.code == "SV502" for finding in over.findings)
+
+
+def test_unicode_words_cover_hebrew_points_and_greek():
+    import unicodedata
+
+    from scripture_verify.compliance import count_words
+
+    hebrew = "בְּרֵאשִׁית"
+    assert count_words(hebrew) == 1
+    assert count_words(unicodedata.normalize("NFC", hebrew)) == count_words(unicodedata.normalize("NFD", hebrew))
+    assert count_words("ἐν ἀρχῇ") == 2
+    assert count_words("God's word") == 2
+    report = check_compliance(f'John 1:1 "{hebrew} ἐν ἀρχῇ"', "unicode.md")
+    assert report.scripture_words == 3
+    assert report.scripture_words <= report.total_words
+
+
+def test_thousand_quotations_stay_fast():
+    import time
+
+    parts = [f'John 1:{(index % 50) + 1} "alpha beta gamma word{index}"' for index in range(1000)]
+    started = time.perf_counter()
+    report = check_compliance("\n".join(parts), "bulk.md")
+    elapsed = time.perf_counter() - started
+    assert report.citation_count == 1000
+    assert report.scripture_words == 4000
+    assert report.scripture_words <= report.total_words
+    assert elapsed < 0.5
 
 
 def test_long_quotation_is_not_dropped():

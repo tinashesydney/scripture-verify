@@ -7,13 +7,20 @@ import json
 import sys
 from pathlib import Path
 
-from scripture_verify.audit import AuditOptions, audit_path, audit_paths
+from scripture_verify.audit import MAX_BYTES, AuditOptions, audit_path, audit_paths
 from scripture_verify.cache import ResultCache
 from scripture_verify.canon import BOOKS, USFM_CODE
 from scripture_verify.diagnostics import ADVISORY_WARNING_CODES, DIAGNOSTICS
 from scripture_verify.jcs import JcsError, jcs_self_check
-from scripture_verify.models import WARNING, AuditReport
-from scripture_verify.osf import compute_content_hash, load_osf_schema, validate_osf_file
+from scripture_verify.models import WARNING, AuditReport, default_dimensions
+from scripture_verify.osf import (
+    OSF_MAX_BYTES,
+    OSF_MAX_DEPTH,
+    compute_content_hash,
+    load_osf_schema,
+    max_container_depth,
+    validate_osf_file,
+)
 from scripture_verify.profiles import PROFILES, list_profiles
 from scripture_verify.report import emit_report
 from scripture_verify.scripture import find_scripture_refs
@@ -22,7 +29,7 @@ from scripture_verify.sefaria import (
     build_sefaria_lock,
     load_offline_snapshot,
 )
-from scripture_verify.textutil import configure_utf8_stdio, write_stdout
+from scripture_verify.textutil import configure_utf8_stdio, read_utf8_bounded, write_stdout
 from scripture_verify.version import __version__
 
 # Stable exit codes:
@@ -403,16 +410,62 @@ def _cmd_sefaria_lock(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+_CHECK_RANK = {"fail": 0, "warn": 1, "not_checked": 2, "pass": 3}
+_SOURCE_RANK = {"unavailable": 0, "not_checked": 1, "offline_snapshot": 2, "available": 3}
+_CHECK_DIMENSIONS = (
+    "reference_exists",
+    "quotation_match",
+    "lexical_occurrence",
+    "permissions_status",
+)
+
+
+def _strictest(values, rank: dict[str, int]) -> str:
+    def sort_key(value: str) -> tuple[int, str]:
+        return (rank.get(value, len(rank)), value)
+
+    return min(values, key=sort_key)
+
+
+def reduce_dimensions(reports: list[AuditReport]) -> dict[str, str]:
+    """Reduce each dimension on its own, independent of report order.
+
+    Check dimensions use ``fail > warn > not_checked > pass``. Source
+    availability uses ``unavailable > not_checked > offline_snapshot > available``.
+    """
+
+    if not reports:
+        return default_dimensions()
+    reduced = {
+        key: _strictest(
+            (report.dimensions.get(key, "not_checked") for report in reports),
+            _CHECK_RANK,
+        )
+        for key in _CHECK_DIMENSIONS
+    }
+    reduced["source_availability"] = _strictest(
+        (report.dimensions.get("source_availability", "not_checked") for report in reports),
+        _SOURCE_RANK,
+    )
+    return reduced
+
+
 def _combine(reports: list[AuditReport]) -> AuditReport:
     files: list[str] = []
     findings = []
+    file_dimensions: list[dict] = []
     for report in reports:
         files.extend(report.files)
         findings.extend(report.findings)
-    combined = AuditReport(files=files, findings=findings)
-    if reports:
-        combined.dimensions = dict(reports[-1].dimensions)
-    return combined
+        paths = report.files or [""]
+        for path in paths:
+            file_dimensions.append({"path": path, "dimensions": dict(report.dimensions)})
+    return AuditReport(
+        files=files,
+        findings=findings,
+        dimensions=reduce_dimensions(reports),
+        file_dimensions=file_dimensions,
+    )
 
 
 def _cmd_osf(args: argparse.Namespace) -> int:
@@ -438,8 +491,19 @@ def _cmd_osf_hash(args: argparse.Namespace) -> int:
     if missing is not None:
         return missing
     try:
-        data = json.loads(args.path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        text = read_utf8_bounded(args.path, OSF_MAX_BYTES)
+    except UnicodeError as exc:
+        print(f"Could not parse OSF JSON file {args.path}: {exc}", file=sys.stderr)
+        return EXIT_USAGE
+    except (OSError, ValueError) as exc:
+        print(f"Could not parse OSF JSON file {args.path}: {exc}", file=sys.stderr)
+        return EXIT_USAGE
+    if max_container_depth(text) > OSF_MAX_DEPTH:
+        print(f"OSF document exceeds the nesting limit of {OSF_MAX_DEPTH}.", file=sys.stderr)
+        return EXIT_USAGE
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError as exc:
         print(f"Could not parse OSF JSON file {args.path}: {exc}", file=sys.stderr)
         return EXIT_USAGE
     if not isinstance(data, dict):
@@ -462,8 +526,11 @@ def _cmd_refs(args: argparse.Namespace) -> int:
     if missing is not None:
         return missing
     try:
-        text = args.path.read_text(encoding="utf-8")
-    except (OSError, UnicodeError) as exc:
+        text = read_utf8_bounded(args.path, MAX_BYTES)
+    except UnicodeError as exc:
+        print(str(exc), file=sys.stderr)
+        return EXIT_USAGE
+    except (OSError, ValueError) as exc:
         print(str(exc), file=sys.stderr)
         return EXIT_USAGE
     refs = find_scripture_refs(text, versification=args.versification)

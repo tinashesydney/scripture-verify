@@ -5,21 +5,30 @@ from __future__ import annotations
 import html
 import json
 import re
+import ssl
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 
 from scripture_verify.cache import ResultCache, cache_key
 from scripture_verify.canon import ALIAS_INDEX, BY_NAME, normalize_alias
 from scripture_verify.models import ERROR, INFO, WARNING, Finding
 from scripture_verify.scripture import ScriptureRef, parse_ref_at
-from scripture_verify.textutil import column_number, line_number, mask_unsearchable
+from scripture_verify.textutil import column_number, line_number, prepare_text
 from scripture_verify.version import __version__
 
 API_ROOT = "https://www.sefaria.org"
+ALLOWED_SEFARIA_HOSTS = frozenset({"www.sefaria.org", "sefaria.org"})
+BODY_LIMIT = 2 * 1024 * 1024
+BODY_READ_DEADLINE = 10.0
+MAX_REDIRECTS = 3
+MAX_FETCH_ATTEMPTS = 3
+_RETRYABLE_STATUS = frozenset({408, 429, 500, 502, 503, 504})
 LOCK_FIX = "scripture-verify sefaria lock PATHS -o sefaria.lock.json"
 
 _SNAPSHOT_PATH = Path(__file__).resolve().parent / "data" / "sefaria_snapshot.json"
@@ -310,33 +319,166 @@ def refs_equal(left: str, right: str) -> bool:
     return norm(left) == norm(right)
 
 
-def _default_fetch(url: str, timeout: float) -> dict:
-    request = urllib.request.Request(
-        url,
-        headers={"User-Agent": USER_AGENT, "Accept": "application/json"},
+class SefariaRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Follow at most three HTTPS redirects that stay on Sefaria."""
+
+    max_redirections = MAX_REDIRECTS
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        parsed = urllib.parse.urlsplit(newurl)
+        host = (parsed.hostname or "").lower()
+        if parsed.scheme != "https" or parsed.username or parsed.password or host not in ALLOWED_SEFARIA_HOSTS:
+            raise urllib.error.URLError(f"disallowed redirect to {newurl}")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _ssl_context() -> ssl.SSLContext:
+    context = ssl.create_default_context()
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    return context
+
+
+def build_sefaria_opener() -> urllib.request.OpenerDirector:
+    return urllib.request.build_opener(
+        SefariaRedirectHandler(),
+        urllib.request.HTTPSHandler(context=_ssl_context()),
     )
+
+
+_OPENER = build_sefaria_opener()
+
+
+def _set_read_timeout(response: object, seconds: float) -> None:
+    fp = getattr(response, "fp", None)
+    raw = getattr(fp, "raw", None) if fp is not None else None
+    sock = getattr(raw, "_sock", None) if raw is not None else None
+    if sock is None:
+        return
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
-            body = response.read().decode("utf-8", "replace")
-    except urllib.error.HTTPError as exc:
-        raw = exc.read().decode("utf-8", "replace")
-        try:
-            payload = json.loads(raw)
-        except json.JSONDecodeError:
-            payload = {"error": raw[:200] or str(exc.reason)}
-        if not isinstance(payload, dict):
-            payload = {"error": "unexpected Sefaria error payload"}
-        payload["_status"] = exc.code
-        return payload
-    except urllib.error.URLError as exc:
-        raise NetworkError(str(exc.reason)) from exc
+        sock.settimeout(max(seconds, 0.001))
+    except (OSError, AttributeError):
+        return
+
+
+def _read_bounded(
+    response: object,
+    *,
+    limit: int = BODY_LIMIT,
+    deadline: float = BODY_READ_DEADLINE,
+    monotonic=time.monotonic,
+) -> bytes:
+    """Read at most ``limit + 1`` bytes, then reject an oversized or slow body."""
+
+    started = monotonic()
+    _set_read_timeout(response, deadline)
+    data = response.read(limit + 1)  # type: ignore[attr-defined]
+    if monotonic() - started > deadline:
+        raise NetworkError("Sefaria response exceeded the 10s read deadline")
+    if len(data) > limit:
+        raise NetworkError("Sefaria response exceeds the 2 MiB body limit")
+    return data
+
+
+def _retry_after_seconds(headers: object, *, wall_now: float) -> float | None:
+    if headers is None or not hasattr(headers, "get"):
+        return None
+    raw = headers.get("Retry-After")
+    if raw is None:
+        return None
+    text = str(raw).strip()
+    if re.fullmatch(r"\d+(?:\.\d+)?", text):
+        return float(text)
     try:
-        payload = json.loads(body)
+        when = parsedate_to_datetime(text)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if when is None:
+        return None
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=timezone.utc)
+    return (when - datetime.fromtimestamp(wall_now, timezone.utc)).total_seconds()
+
+
+def _payload_from_body(raw: bytes, status: int | None) -> dict:
+    try:
+        payload = json.loads(raw.decode("utf-8", "replace"))
     except json.JSONDecodeError as exc:
         raise NetworkError("Sefaria returned non-JSON") from exc
     if not isinstance(payload, dict):
         raise NetworkError("Sefaria returned an unexpected payload")
+    if status is not None:
+        payload["_status"] = status
+        if status not in (200, 404):
+            payload["_definitive"] = False
     return payload
+
+
+def _default_fetch(
+    url: str,
+    timeout: float,
+    *,
+    opener: urllib.request.OpenerDirector | None = None,
+    sleep=time.sleep,
+    monotonic=time.monotonic,
+    wall=time.time,
+) -> dict:
+    """GET ``url`` with a bounded deadline, capped body, and Retry-After retries.
+
+    HTTP 408, 429, and 5xx are network failures. They are not returned as
+    cacheable payloads. HTTP 404 with a JSON object is a definitive miss.
+    """
+
+    chosen = opener or _OPENER
+    deadline = monotonic() + max(float(timeout), 0.1)
+    attempt = 0
+    while True:
+        attempt += 1
+        remaining = deadline - monotonic()
+        if remaining <= 0:
+            raise NetworkError("Sefaria request exceeded the deadline")
+        request = urllib.request.Request(
+            url,
+            headers={"User-Agent": USER_AGENT, "Accept": "application/json"},
+        )
+        try:
+            response = chosen.open(request, timeout=min(float(timeout), remaining))
+        except urllib.error.HTTPError as exc:
+            try:
+                raw = _read_bounded(
+                    exc,
+                    deadline=min(BODY_READ_DEADLINE, max(remaining, 0.001)),
+                    monotonic=monotonic,
+                )
+            finally:
+                close = getattr(exc, "close", None)
+                if close is not None:
+                    close()
+            code = int(exc.code)
+            remaining = deadline - monotonic()
+            if code in _RETRYABLE_STATUS and attempt < MAX_FETCH_ATTEMPTS:
+                wait = _retry_after_seconds(exc.headers, wall_now=wall())
+                if wait is not None and 0 <= wait <= remaining:
+                    sleep(wait)
+                    continue
+            if code in _RETRYABLE_STATUS or 500 <= code <= 599:
+                raise NetworkError(f"Sefaria returned HTTP {code}")
+            return _payload_from_body(raw, code)
+        except urllib.error.URLError as exc:
+            raise NetworkError(str(exc.reason)) from exc
+        try:
+            raw = _read_bounded(
+                response,
+                deadline=min(BODY_READ_DEADLINE, max(remaining, 0.001)),
+                monotonic=monotonic,
+            )
+        finally:
+            close = getattr(response, "close", None)
+            if close is not None:
+                close()
+        status = getattr(response, "status", None)
+        if isinstance(status, int) and status in _RETRYABLE_STATUS:
+            raise NetworkError(f"Sefaria returned HTTP {status}")
+        return _payload_from_body(raw, status if isinstance(status, int) else 200)
 
 
 class SefariaClient:
@@ -385,8 +527,11 @@ class SefariaClient:
             raise NetworkError(str(exc)) from exc
         if not isinstance(payload, dict):
             raise NetworkError("Sefaria returned an unexpected payload")
+        if payload.get("_definitive") is False:
+            status = payload.get("_status")
+            raise NetworkError(f"Sefaria returned HTTP {status}")
         status = payload.get("_status")
-        if isinstance(status, int) and 500 <= status <= 599:
+        if isinstance(status, int) and (status in {408, 429} or 500 <= status <= 599):
             raise NetworkError(f"Sefaria returned HTTP {status}")
         return payload
 
@@ -620,7 +765,8 @@ def _bookish(name: str) -> bool:
 def detect_rabbinic(text: str) -> list[RabbinicHit]:
     """Find Talmud, Midrash, commentary, and Targum citations."""
 
-    masked = mask_unsearchable(text)
+    prepared = prepare_text(text)
+    masked = prepared.masked
     hits: list[RabbinicHit] = []
     spans: list[tuple[int, int]] = []
 
@@ -639,7 +785,7 @@ def detect_rabbinic(text: str) -> list[RabbinicHit]:
                     RabbinicHit(
                         raw=match.group(0),
                         query=title,
-                        line=line_number(text, match.start()),
+                        line=prepared.line_number(match.start()),
                         kind="commentary",
                         start=match.start(),
                         end=match.end(),
@@ -654,7 +800,7 @@ def detect_rabbinic(text: str) -> list[RabbinicHit]:
             RabbinicHit(
                 raw=raw,
                 query=f"{title} on {point}",
-                line=line_number(text, match.start()),
+                line=prepared.line_number(match.start()),
                 kind="commentary",
                 start=match.start(),
                 end=ref.end,
@@ -676,7 +822,7 @@ def detect_rabbinic(text: str) -> list[RabbinicHit]:
                 raw=raw,
                 query=f"Onkelos {point}",
                 alternates=(f"Targum Onkelos {point}",),
-                line=line_number(text, match.start()),
+                line=prepared.line_number(match.start()),
                 kind="targum",
                 start=match.start(),
                 end=ref.end,
@@ -703,7 +849,7 @@ def detect_rabbinic(text: str) -> list[RabbinicHit]:
             RabbinicHit(
                 raw=text[match.start() : match.end()],
                 query=text[match.start() : match.end()].strip(),
-                line=line_number(text, match.start()),
+                line=prepared.line_number(match.start()),
                 kind="midrash",
                 start=match.start(),
                 end=match.end(),
@@ -728,7 +874,7 @@ def detect_rabbinic(text: str) -> list[RabbinicHit]:
             RabbinicHit(
                 raw=text[match.start() : match.end()],
                 query=query,
-                line=line_number(text, match.start()),
+                line=prepared.line_number(match.start()),
                 kind="yerushalmi",
                 start=match.start(),
                 end=match.end(),
@@ -752,7 +898,7 @@ def detect_rabbinic(text: str) -> list[RabbinicHit]:
             RabbinicHit(
                 raw=text[match.start() : match.end()],
                 query=label,
-                line=line_number(text, match.start()),
+                line=prepared.line_number(match.start()),
                 kind="bavli",
                 start=match.start(),
                 end=match.end(),
@@ -770,7 +916,7 @@ def detect_rabbinic(text: str) -> list[RabbinicHit]:
             RabbinicHit(
                 raw=raw,
                 query=raw.strip(),
-                line=line_number(text, match.start()),
+                line=prepared.line_number(match.start()),
                 kind="bavli",
                 start=match.start(),
                 end=match.end(),
@@ -789,7 +935,7 @@ def detect_rabbinic(text: str) -> list[RabbinicHit]:
             RabbinicHit(
                 raw=raw,
                 query=raw.strip(),
-                line=line_number(text, match.start()),
+                line=prepared.line_number(match.start()),
                 kind="bavli",
                 start=match.start(),
                 end=match.end(),

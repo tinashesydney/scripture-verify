@@ -15,6 +15,7 @@ from scripture_verify.diagnostics import (
     REFERENCE_ERROR_CODES,
 )
 from scripture_verify.models import WARNING, AuditReport, Finding, default_dimensions
+from scripture_verify.textutil import read_utf8_bounded
 from scripture_verify.sefaria import SefariaClient, check_sefaria, load_sefaria_lock
 from scripture_verify.strongs import check_strongs, load_lexicon
 from scripture_verify.suppress import apply_suppressions
@@ -33,6 +34,8 @@ SKIP_DIRS = {
     ".pytest_cache",
 }
 MAX_BYTES = 8_000_000
+MAX_TOTAL_BYTES = 32_000_000
+MAX_FILES = 10_000
 
 
 @dataclass
@@ -74,7 +77,7 @@ def iter_inputs(path: Path) -> list[Path]:
 
 
 def _read(path: Path) -> str:
-    return path.read_text(encoding="utf-8")
+    return read_utf8_bounded(path, MAX_BYTES)
 
 
 def _compute_dimensions(report: AuditReport, options: AuditOptions) -> dict[str, str]:
@@ -131,11 +134,15 @@ def audit_paths(paths: list[Path], options: AuditOptions | None = None) -> Audit
     files: list[Path] = []
     seen: set[Path] = set()
     empty_dirs: list[Path] = []
+    truncated = False
     for path in paths:
         found = iter_inputs(path)
         if path.is_dir() and not found:
             empty_dirs.append(path)
         for item in found:
+            if len(files) >= MAX_FILES:
+                truncated = True
+                break
             try:
                 key = item.resolve()
             except OSError:
@@ -144,7 +151,21 @@ def audit_paths(paths: list[Path], options: AuditOptions | None = None) -> Audit
                 continue
             seen.add(key)
             files.append(item)
+        if truncated:
+            break
     report = AuditReport(files=[str(item) for item in files])
+    if truncated:
+        report.findings.append(
+            Finding(
+                verifier="audit",
+                severity=WARNING,
+                code="SV701",
+                message=(
+                    f"Stopped after {MAX_FILES} files because the audit file-count budget was reached."
+                ),
+                path=str(paths[0]) if paths else None,
+            )
+        )
     for directory in empty_dirs:
         report.findings.append(
             Finding(
@@ -174,10 +195,12 @@ def audit_paths(paths: list[Path], options: AuditOptions | None = None) -> Audit
             min_interval=options.min_interval,
             lock=lock_entries,
         )
+    total_bytes = 0
     for item in files:
         label = str(item)
         try:
-            if item.stat().st_size > MAX_BYTES:
+            size = item.stat().st_size
+            if size > MAX_BYTES:
                 report.findings.append(
                     Finding(
                         verifier="audit",
@@ -188,8 +211,23 @@ def audit_paths(paths: list[Path], options: AuditOptions | None = None) -> Audit
                     )
                 )
                 continue
+            if total_bytes + size > MAX_TOTAL_BYTES:
+                report.findings.append(
+                    Finding(
+                        verifier="audit",
+                        severity=WARNING,
+                        code="SV701",
+                        message=(
+                            f"Stopped before {label} because the audit reached the "
+                            f"{MAX_TOTAL_BYTES} byte budget."
+                        ),
+                        path=label,
+                    )
+                )
+                break
             text = _read(item)
-        except (OSError, UnicodeError) as exc:
+            total_bytes += size
+        except (OSError, UnicodeError, ValueError) as exc:
             report.findings.append(
                 Finding(
                     verifier="audit",

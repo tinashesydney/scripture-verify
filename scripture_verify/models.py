@@ -118,6 +118,7 @@ class AuditReport:
     findings: list[Finding] = field(default_factory=list)
     compliance: list[ComplianceReport] = field(default_factory=list)
     dimensions: dict[str, str] = field(default_factory=default_dimensions)
+    file_dimensions: list[dict] = field(default_factory=list)
 
     def count(self, severity: str) -> int:
         return sum(1 for finding in self.findings if finding.severity == severity)
@@ -135,7 +136,7 @@ class AuditReport:
         return self.count(INFO)
 
     def to_dict(self) -> dict:
-        return {
+        payload = {
             "version": __version__,
             "files": self.files,
             "dimensions": dict(self.dimensions),
@@ -147,3 +148,9 @@ class AuditReport:
             "compliance": [item.to_dict() for item in self.compliance],
             "findings": [item.to_dict() for item in self.findings],
         }
+        if self.file_dimensions:
+            payload["file_dimensions"] = [
+                {"path": item.get("path", ""), "dimensions": dict(item.get("dimensions", {}))}
+                for item in self.file_dimensions
+            ]
+        return payload

@@ -1,0 +1,53 @@
+{
+  "osf_version": "1.0",
+  "id": "wrong-collection-location",
+  "title": "Wrong collection location",
+  "language": "en",
+  "sources": [
+    {
+      "id": "nasb",
+      "label": "NASB 2020",
+      "type": "scripture",
+      "license": "Permission"
+    }
+  ],
+  "evidence": {
+    "verifier": "scripture-verify",
+    "verifier_version": "2.4.0",
+    "dimensions": {
+      "reference_exists": "pass",
+      "quotation_match": "not_checked",
+      "lexical_occurrence": "pass",
+      "permissions_status": "pass",
+      "source_availability": "offline_snapshot"
+    }
+  },
+  "rights": {
+    "scripture_translation": "NASB 2020",
+    "publisher_profile": "lockman-nasb",
+    "copyright_notice": "Scripture quotations taken from the NASB. Copyright by The Lockman Foundation.",
+    "license": "MIT"
+  },
+  "passages": [
+    {
+      "id": "gen-1-1",
+      "reference": "Genesis 1:1",
+      "book": "Genesis",
+      "text": "In the beginning.",
+      "location_ids": [
+        "gen-1-1"
+      ]
+    }
+  ],
+  "word_studies": [],
+  "rabbinic_notes": [],
+  "locations": [
+    {
+      "id": "ur",
+      "ancient_name": "Ur",
+      "modern_name": "Tell el-Muqayyar",
+      "country": "Iraq"
+    }
+  ],
+  "content_hash": "sha256:27b39ffcd7bbe4465ff5006b4577cac4b0050228dd75ecc631056f95c751b464"
+}

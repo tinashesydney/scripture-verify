@@ -179,7 +179,7 @@ DIAGNOSTICS: dict[str, DiagnosticRule] = {
     "SV603": DiagnosticRule(
         code="SV603",
         name="OsfDanglingReference",
-        short_description="OSF topic_id or other id reference does not match an id in the document.",
+        short_description="OSF reference does not name an id in the collection that field expects.",
         default_level="error",
         category="schema",
     ),

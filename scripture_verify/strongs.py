@@ -15,7 +15,7 @@ from pathlib import Path
 
 from scripture_verify.lexicon_data import CORE_ROWS
 from scripture_verify.models import ERROR, INFO, Finding
-from scripture_verify.textutil import line_number, mask_unsearchable
+from scripture_verify.textutil import prepare_text
 
 HEBREW_MAX = 8674
 GREEK_MAX = 5624
@@ -291,7 +291,8 @@ def check_strongs(text: str, path: str, lexicon: dict[str, Lexeme] | None = None
     """
 
     entries = lexicon if lexicon is not None else core_lexicon()
-    masked = mask_unsearchable(text)
+    prepared = prepare_text(text)
+    masked = prepared.masked
     findings: list[Finding] = []
     occupied: list[tuple[int, int]] = []
 
@@ -304,7 +305,7 @@ def check_strongs(text: str, path: str, lexicon: dict[str, Lexeme] | None = None
                 code="SV305",
                 message=f"Malformed Strong's number {raw!r}.",
                 path=path,
-                line=line_number(text, match.start()),
+                line=prepared.line_number(match.start()),
                 ref=raw,
             )
         )
@@ -321,7 +322,7 @@ def check_strongs(text: str, path: str, lexicon: dict[str, Lexeme] | None = None
                 code="SV305",
                 message=f"Malformed Strong's number {raw!r}.",
                 path=path,
-                line=line_number(text, match.start()),
+                line=prepared.line_number(match.start()),
                 ref=raw,
             )
         )
@@ -336,7 +337,7 @@ def check_strongs(text: str, path: str, lexicon: dict[str, Lexeme] | None = None
         if not _low_number_kept(masked, match.start(), match.end(), number, digits):
             continue
         raw = text[match.start() : match.end()]
-        line = line_number(text, match.start())
+        line = prepared.line_number(match.start())
         limit = HEBREW_MAX if language == "H" else GREEK_MAX
         kind = "Hebrew" if language == "H" else "Greek"
         if number < 1 or number > limit:
