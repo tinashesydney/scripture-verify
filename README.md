@@ -10,6 +10,8 @@
 
 **Deterministic linter for Scripture citations, dated publisher quotation profiles, rabbinic references, Strong's numbers, and Open Study Format (OSF v1) studies.** Think *Ruff or Vale for biblical citations*.
 
+![Terminal demo of an offline scripture-verify audit and MCP tool check](docs/demo.gif)
+
 ## Ecosystem (3-Repo Suite)
 
 | Repository | Role |
@@ -155,7 +157,7 @@ In the Agents Window or editor, add a project server in [`.cursor/mcp.json`](htt
 
 `${workspaceFolder}` is the project root that contains `.cursor/mcp.json`. Reload MCP servers after saving.
 
-In the Terminal UI, add the same stdio server with [`grok mcp add`](https://docs.grok.com/build/features/mcp-servers), or declare it in `~/.grok/config.toml` (use `--scope project` or `.grok/config.toml` to keep it with the repo):
+In the Terminal UI, add the same stdio server with [`grok mcp add`](https://docs.grok.com/build/features/mcp-servers), or use the project file [`.grok/config.toml`](.grok/config.toml). Agent hosts should follow [AGENTS.md](AGENTS.md).
 
 ```bash
 grok mcp add scripture-verify -- scripture-verify mcp --allow-dir .

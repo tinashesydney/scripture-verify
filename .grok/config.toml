@@ -1,0 +1,11 @@
+# Project-scoped Grok Build MCP server for scripture-verify.
+# Console script from pyproject.toml:
+#   scripture-verify = "scripture_verify.cli:main"
+# The `mcp` subcommand starts the read-only stdio JSON-RPC loop.
+
+[mcp_servers.scripture-verify]
+command = "scripture-verify"
+args = ["mcp", "--allow-dir", "."]
+enabled = true
+startup_timeout_sec = 30
+tool_timeout_sec = 120
