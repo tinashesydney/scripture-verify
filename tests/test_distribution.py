@@ -55,3 +55,19 @@ def test_pypi_trusted_publishing_workflow():
     assert "workflow_dispatch" in workflow
     assert "id-token: write" in workflow
     assert "pypa/gh-action-pypi-publish@" in workflow
+
+
+def test_mcp_registry_oidc_publish_workflow():
+    workflow = (ROOT / ".github" / "workflows" / "publish-mcp.yml").read_text(encoding="utf-8")
+    assert "release:" in workflow
+    assert "types: [published]" in workflow
+    assert "workflow_dispatch" in workflow
+    assert "permissions:\n  contents: read" in workflow
+    assert "id-token: write" in workflow
+    assert "persist-credentials: false" in workflow
+    assert "actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0" in workflow
+    assert "https://github.com/modelcontextprotocol/registry/releases/download/v1.8.41/mcp-publisher_linux_amd64.tar.gz" in workflow
+    assert "19c312e8ca959461cdcd66dd64439a0cbfba0ba0ad546faf9ab2b69d66955821" in workflow
+    assert "./mcp-publisher validate server.json" in workflow
+    assert "./mcp-publisher login github-oidc" in workflow
+    assert "./mcp-publisher publish --skip-existing server.json" in workflow
