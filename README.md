@@ -6,6 +6,7 @@
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](pyproject.toml)
 [![OSF v1](https://img.shields.io/badge/schema-OSF%20v1-1b5e4a.svg)](osf/v1/schema.json)
 [![MCP Ready](https://img.shields.io/badge/MCP-stdio%20read--only-5b2c6f.svg)](server.json)
+[![M8ven Score](https://m8ven.ai/badge/mcp/tinashesydney-scripture-verify-ze3e8u?v=107bda8d2a927b0645cf4c39bb672477)](https://m8ven.ai/mcp/tinashesydney-scripture-verify-ze3e8u?s=readme)
 
 **Deterministic linter for Scripture citations, dated publisher quotation profiles, rabbinic references, Strong's numbers, and Open Study Format (OSF v1) studies.** Think *Ruff or Vale for biblical citations*.
 
@@ -114,6 +115,82 @@ scripture-verify doctor
 # Run the read-only stdio MCP server
 scripture-verify mcp
 ```
+
+## Use with Grok Build (MCP)
+
+`scripture-verify mcp` is a read-only stdio MCP server (JSON-RPC 2.0, protocol `2025-06-18`). Grok Build and other MCP clients start that process and call four tools: `verify_references`, `check_publisher_compliance`, `validate_osf_study`, and `lookup_sefaria_cached`. The MCP Registry name is `io.github.tinashesydney/scripture-verify` ([server.json](server.json)).
+
+Install the CLI as in [Quickstart](#quickstart). The package is not on PyPI yet, so install from git. After install, `scripture-verify` must be on the `PATH` of the MCP client.
+
+```bash
+scripture-verify mcp --help
+```
+
+`scripture-verify mcp` accepts two flags:
+
+| Flag | Effect |
+| --- | --- |
+| `--allow-dir DIR` | Directory `validate_osf_study` may read. Repeatable. Default: the process working directory. |
+| `--allow-network` | Lets `verify_references` call Sefaria when the tool argument `offline` is `false`. |
+
+Without `--allow-network`, `verify_references` stays on the bundled Sefaria snapshot even if `offline` is `false`. `lookup_sefaria_cached` never uses the network. `validate_osf_study` takes exactly one of `study` or `path`. A `path` must be a `.json` file of at most 5,000,000 bytes inside an allowed directory.
+
+The console script `scripture-verify-mcp` starts the same stdio loop. Pass `--allow-dir` and `--allow-network` on `scripture-verify mcp`. `scripture-verify-mcp` does not parse those flags.
+
+### Grok Build
+
+In the Agents Window or editor, add a project server in [`.cursor/mcp.json`](https://docs.grok.com/build/agents-window/mcp) (or `~/.cursor/mcp.json` for every local project):
+
+```json
+{
+  "mcpServers": {
+    "scripture-verify": {
+      "type": "stdio",
+      "command": "scripture-verify",
+      "args": ["mcp", "--allow-dir", "${workspaceFolder}"]
+    }
+  }
+}
+```
+
+`${workspaceFolder}` is the project root that contains `.cursor/mcp.json`. Reload MCP servers after saving.
+
+In the Terminal UI, add the same stdio server with [`grok mcp add`](https://docs.grok.com/build/features/mcp-servers), or declare it in `~/.grok/config.toml` (use `--scope project` or `.grok/config.toml` to keep it with the repo):
+
+```bash
+grok mcp add scripture-verify -- scripture-verify mcp --allow-dir .
+```
+
+```toml
+[mcp_servers.scripture-verify]
+command = "scripture-verify"
+args = ["mcp", "--allow-dir", "."]
+```
+
+The Terminal UI also reads `.cursor/mcp.json`. Check the connection with `grok mcp doctor scripture-verify`.
+
+After the owner publishes `scripture-verify` on PyPI, a client can start the server without a separate install. That is the command recorded in `server.json`:
+
+```bash
+uvx scripture-verify mcp
+```
+
+Until then, point `uvx` at the git repository:
+
+```bash
+uvx --from "git+https://github.com/tinashesydney/scripture-verify.git" scripture-verify mcp
+```
+
+### Other MCP clients
+
+Any stdio MCP client can use the same command. Claude Desktop uses `mcpServers` with `"command": "scripture-verify"` and `"args": ["mcp"]`.
+
+| Tool | What it does |
+| --- | --- |
+| `verify_references` | Lint Scripture citations, Strong's numbers, and rabbinic references in `text`. Optional `profile` and `offline` (default `true`). |
+| `check_publisher_compliance` | Check quotation limits for `text` against a dated publisher `profile`. |
+| `validate_osf_study` | Validate an OSF v1 study from inline `study` or a `path`. Optional `verify_hash`. |
+| `lookup_sefaria_cached` | Resolve a rabbinic `ref` against the offline Sefaria snapshot. |
 
 ## Stable Exit Codes
 
