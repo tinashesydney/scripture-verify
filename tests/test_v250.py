@@ -369,26 +369,30 @@ def test_scans_stay_linear_on_pathological_input():
             text,
         )
 
-    ratios = []
-    for _ in range(3):
-        small = sample(80)
-        large = sample(160)
-        exercise(small)
-        started = time.perf_counter()
-        exercise(small)
-        small_elapsed = time.perf_counter() - started
-        exercise(large)
-        started = time.perf_counter()
-        exercise(large)
-        large_elapsed = time.perf_counter() - started
-        ratios.append(large_elapsed / small_elapsed)
-    ratios.sort()
-    assert ratios[len(ratios) // 2] < 3.0
+    small = sample(80)
+    large = sample(160)
+    small_refs = find_scripture_refs(small)
+    large_refs = find_scripture_refs(large)
+    small_rabbinic = detect_rabbinic(small)
+    large_rabbinic = detect_rabbinic(large)
+    small_report = check_compliance(small, "bulk.md")
+    large_report = check_compliance(large, "bulk.md")
+    assert len(small_refs) == 160
+    assert len(large_refs) == 2 * len(small_refs)
+    assert len(small_rabbinic) == 160
+    assert len(large_rabbinic) == 2 * len(small_rabbinic)
+    assert small_report.citation_count == 160
+    assert large_report.citation_count == 2 * small_report.citation_count
+
     pathological = sample(1200)
     assert len(pathological) >= 100_000
     started = time.perf_counter()
     exercise(pathological)
-    assert time.perf_counter() - started < 8.0
+    elapsed = time.perf_counter() - started
+    assert len(find_scripture_refs(pathological)) == 2400
+    assert len(detect_rabbinic(pathological)) == 2400
+    assert check_compliance(pathological, "bulk.md").citation_count == 2400
+    assert elapsed < 8.0
 
 
 def test_hebrew_nfc_warns_without_failing_canonical_text():

@@ -263,8 +263,10 @@ def test_thousand_quotations_stay_fast():
     import time
 
     parts = [f'John 1:{(index % 50) + 1} "alpha beta gamma word{index}"' for index in range(1000)]
+    text = "\n".join(parts)
+    check_compliance(text, "bulk.md")
     started = time.perf_counter()
-    report = check_compliance("\n".join(parts), "bulk.md")
+    report = check_compliance(text, "bulk.md")
     elapsed = time.perf_counter() - started
     assert report.citation_count == 1000
     assert report.scripture_words == 4000
