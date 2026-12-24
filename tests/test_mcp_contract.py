@@ -11,6 +11,7 @@ from scripture_verify.mcp_server import (
     MAX_OSF_BYTES,
     MAX_TEXT_CHARS,
     TOOLS,
+    _ANNOTATION_KEYS,
     _INPUT_VALIDATORS,
     handle_jsonrpc_message,
     handle_tool_call,
@@ -37,6 +38,47 @@ def test_input_schemas_are_compiled_once():
     assert set(_INPUT_VALIDATORS) == {tool["name"] for tool in TOOLS}
     assert MAX_OSF_BYTES == 5_000_000
     assert MAX_TEXT_CHARS == 2_000_000
+
+
+def test_every_registered_tool_sets_all_four_mcp_annotations():
+    from mcp.types import ToolAnnotations
+
+    listed = handle_jsonrpc_message({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+    assert listed is not None
+    tools = listed["result"]["tools"]
+    assert {tool["name"] for tool in tools} == {
+        "verify_references",
+        "check_publisher_compliance",
+        "validate_osf_study",
+        "lookup_sefaria_cached",
+    }
+    assert [tool["name"] for tool in tools] == [tool["name"] for tool in TOOLS]
+    for tool in tools:
+        annotations = tool["annotations"]
+        assert set(annotations) == set(_ANNOTATION_KEYS)
+        for key in _ANNOTATION_KEYS:
+            assert key in annotations
+            assert isinstance(annotations[key], bool)
+        parsed = (
+            ToolAnnotations.model_validate(annotations)
+            if hasattr(ToolAnnotations, "model_validate")
+            else ToolAnnotations.parse_obj(annotations)
+        )
+        dumped = (
+            parsed.model_dump(by_alias=True, exclude_none=True)
+            if hasattr(parsed, "model_dump")
+            else parsed.dict(by_alias=True, exclude_none=True)
+        )
+        for key in _ANNOTATION_KEYS:
+            assert dumped[key] is annotations[key]
+        assert annotations["readOnlyHint"] is True
+        assert annotations["destructiveHint"] is False
+        assert annotations["idempotentHint"] is True
+    by_name = {tool["name"]: tool["annotations"] for tool in tools}
+    assert by_name["verify_references"]["openWorldHint"] is True
+    assert by_name["check_publisher_compliance"]["openWorldHint"] is False
+    assert by_name["validate_osf_study"]["openWorldHint"] is False
+    assert by_name["lookup_sefaria_cached"]["openWorldHint"] is False
 
 
 def test_schema_and_text_limits_are_jsonrpc_errors():

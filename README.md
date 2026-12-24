@@ -6,6 +6,7 @@
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](pyproject.toml)
 [![OSF v1](https://img.shields.io/badge/schema-OSF%20v1-1b5e4a.svg)](osf/v1/schema.json)
 [![MCP Ready](https://img.shields.io/badge/MCP-stdio%20read--only-5b2c6f.svg)](server.json)
+[![M8ven Score](https://m8ven.ai/badge/mcp/tinashesydney-scripture-verify-ze3e8u?v=107bda8d2a927b0645cf4c39bb672477)](https://m8ven.ai/mcp/tinashesydney-scripture-verify-ze3e8u?s=readme)
 
 **Deterministic linter for Scripture citations, dated publisher quotation profiles, rabbinic references, Strong's numbers, and Open Study Format (OSF v1) studies.** Think *Ruff or Vale for biblical citations*.
 

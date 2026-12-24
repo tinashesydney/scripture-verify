@@ -34,7 +34,7 @@ dependencies = [
 
 [project.optional-dependencies]
 mcp = ["mcp>=1.0"]
-dev = ["pytest>=8", "jsonschema>=4.20", "hypothesis>=6.100"]
+dev = ["pytest>=8", "jsonschema>=4.20", "hypothesis>=6.100", "mcp>=1.0"]
 
 [project.scripts]
 scripture-verify = "scripture_verify.cli:main"

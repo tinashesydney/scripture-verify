@@ -53,6 +53,49 @@ SERVER_INFO = {
 
 PROTOCOL_VERSION = "2025-06-18"
 
+_ANNOTATION_KEYS = ("readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint")
+
+
+def _dump_tool_annotations(model: object) -> dict[str, Any]:
+    """Serialize MCP SDK ToolAnnotations with protocol camelCase keys."""
+
+    dump = getattr(model, "model_dump", None)
+    if callable(dump):
+        payload = dump(by_alias=True, exclude_none=True)
+    else:
+        payload = model.dict(by_alias=True, exclude_none=True)  # type: ignore[attr-defined]
+    return dict(payload)
+
+
+def tool_annotations(*, open_world: bool) -> dict[str, bool]:
+    """Return explicit read-only MCP hints for one registered tool.
+
+    Uses ``mcp.types.ToolAnnotations`` when the optional ``mcp`` package is
+    installed (2.x ``model_dump`` or 1.x ``dict``). The stdio server itself
+    does not require that package.
+    """
+
+    hints = {
+        "readOnlyHint": True,
+        "destructiveHint": False,
+        "idempotentHint": True,
+        "openWorldHint": bool(open_world),
+    }
+    try:
+        from mcp.types import ToolAnnotations
+    except ImportError:
+        return hints
+    dumped = _dump_tool_annotations(
+        ToolAnnotations(
+            readOnlyHint=True,
+            destructiveHint=False,
+            idempotentHint=True,
+            openWorldHint=bool(open_world),
+        )
+    )
+    return {key: bool(dumped[key]) for key in _ANNOTATION_KEYS}
+
+
 def set_allow_network(enabled: bool) -> None:
     """Permit ``verify_references`` to leave the offline snapshot."""
 
@@ -118,7 +161,7 @@ TOOLS: list[dict[str, Any]] = [
                 },
             },
         },
-        "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True},
+        "annotations": tool_annotations(open_world=True),
         "outputSchema": {
             "type": "object",
             "required": ["dimensions", "compliance", "findings"],
@@ -148,7 +191,7 @@ TOOLS: list[dict[str, Any]] = [
                 },
             },
         },
-        "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True},
+        "annotations": tool_annotations(open_world=False),
         "outputSchema": {
             "type": "object",
             "required": ["profile", "compliant", "report", "findings"],
@@ -187,7 +230,7 @@ TOOLS: list[dict[str, Any]] = [
                 "dimensions": {"type": "object"},
             },
         },
-        "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True},
+        "annotations": tool_annotations(open_world=False),
     },
     {
         "name": "lookup_sefaria_cached",
@@ -214,7 +257,7 @@ TOOLS: list[dict[str, Any]] = [
                 "message": {"type": "string"},
             },
         },
-        "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True},
+        "annotations": tool_annotations(open_world=False),
     },
 ]
 
