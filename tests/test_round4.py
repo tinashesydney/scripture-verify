@@ -47,28 +47,41 @@ def test_quote_and_talmud_scans_finish_a_megabyte_under_two_seconds():
         unit = "Chullin 91a. "
         return (unit * (size // len(unit) + 1))[:size]
 
-    def elapsed(fn, text: str) -> float:
-        count = 1
-        while True:
-            started = time.perf_counter()
-            for _ in range(count):
-                fn(text)
-            duration = time.perf_counter() - started
-            if duration >= 0.05 or count >= 8:
-                return duration / count
-            count *= 2
+    def timed(fn, text: str) -> tuple[object, float]:
+        fn(text[:1000])
+        started = time.perf_counter()
+        result = fn(text)
+        return result, time.perf_counter() - started
 
-    cases = (
-        ("german", german, _quote_spans),
-        ("unclosed-curly", curly, _quote_spans),
-        ("talmud", talmud, detect_rabbinic),
-    )
-    for name, build, fn in cases:
-        fn(build(1000))
-        half = elapsed(fn, build(500_000))
-        full = elapsed(fn, build(1_000_000))
-        assert full < 2.0, (name, full)
-        assert full <= half * 2.5, (name, half, full)
+    # Pathological quote inputs finish with no spans. A scanner that retries
+    # every opener against the rest of the manuscript is quadratic here.
+    german_spans, german_elapsed = timed(_quote_spans, german(1_000_000))
+    curly_spans, curly_elapsed = timed(_quote_spans, curly(1_000_000))
+    paired = '"alpha" ' * 125_000
+    paired_spans, paired_elapsed = timed(_quote_spans, paired)
+    assert german_spans == []
+    assert curly_spans == []
+    assert len(paired) == 1_000_000
+    assert len(paired_spans) == 125_000
+    assert german_elapsed < 2.0, german_elapsed
+    assert curly_elapsed < 2.0, curly_elapsed
+    assert paired_elapsed < 2.0, paired_elapsed
+
+    # Four megabytes keeps a quadratic quote scan well above the two-second
+    # budget even on a fast runner. Linear scans stay in the low milliseconds,
+    # so the timeout does not depend on a sub-millisecond ratio.
+    for name, text in (("german", german(4_000_000)), ("unclosed-curly", curly(4_000_000))):
+        spans, elapsed = timed(_quote_spans, text)
+        assert spans == [], name
+        assert elapsed < 2.0, (name, elapsed)
+
+    half_hits = detect_rabbinic(talmud(500_000))
+    full_text = talmud(1_000_000)
+    full_hits, talmud_elapsed = timed(detect_rabbinic, full_text)
+    assert half_hits and full_hits
+    assert all(hit.query == "Chullin 91a" and hit.kind == "bavli" for hit in full_hits)
+    assert abs(len(full_hits) - 2 * len(half_hits)) <= 2
+    assert talmud_elapsed < 2.0, talmud_elapsed
 
 
 def test_lxx_label_is_not_an_english_bounds_error():
